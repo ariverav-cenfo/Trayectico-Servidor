@@ -7,23 +7,25 @@ import java.math.BigDecimal;
 
 /**
  * Proposito: Representa un segmento del viaje ya sea en bus o a pie, los campos de bus van null cuando es a pie
- * @param tipo Tipo de viaje
- * @param distanciaMetros
- * @param geometria GeoJson con la info de las coordenadas
- * @param codigoRuta
- * @param nombreRuta
- * @param codigoRamal
- * @param nombreRamal
- * @param codigoRecorrido
- * @param paradaAbordaje
- * @param paradaDescenso
- * @param tarifa
- * @param aceptaPagoElectronico
+ * @param @tipo Tipo de viaje
+ * @param @distanciaMetros
+ * @param @geometria GeoJson con la info de las coordenadas
+ * @param @codigoRuta
+ * @param @nombreRuta
+ * @param @codigoRamal
+ * @param @nombreRamal
+ * @param @codigoRecorrido
+ * @param @paradaAbordaje
+ * @param @paradaDescenso
+ * @param @tarifa
+ * @param @aceptaPagoElectronico
  */
 public sealed interface TramoResponseDTO
         permits TramoResponseDTO.Caminata, TramoResponseDTO.Bus {
 
     @Nullable Object geometria();
+
+    String tipo();
 
     record Caminata(
             @JsonProperty("tipo") String tipo,
