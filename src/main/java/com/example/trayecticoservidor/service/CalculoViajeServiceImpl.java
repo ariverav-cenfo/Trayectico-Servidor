@@ -98,8 +98,8 @@ public class CalculoViajeServiceImpl implements CalculoViajeService{
                                 costoIndeterminado = true;
                             }
                     //Crear segmento en bus
-                    TramoResponseDTO tramoBus = new TramoResponseDTO(
-                            "bus", tramo.distanciaMetros(), geoBus,
+                    TramoResponseDTO tramoBus = TramoResponseDTO.segmentoBus(
+                            tramo.distanciaMetros(), geoBus,
                             tramo.codigoRuta(), tramo.nombreRuta(),
                             tramo.codigoRamal(), tramo.nombreRamal(),
                             tramo.codigoRecorrido(), abordaje, descenso,

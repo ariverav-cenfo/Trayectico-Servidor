@@ -15,6 +15,10 @@ import ctpcliente.model.Ramal;
 import ctpcliente.model.Ruta;
 import ctpcliente.util.Cql;
 import org.springframework.stereotype.Service;
+import com.example.trayecticoservidor.util.GeometriaWkt;
+import java.util.Comparator;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -22,6 +26,8 @@ import java.util.List;
 // Trae una ruta del CTP (ramales, recorridos, paradas y trazados) y la convierte al formato de Trayectico. Solo lee: no guarda nada
 @Service
 public class LectorRutaCtpService {
+
+    private static final Logger log = LoggerFactory.getLogger(LectorRutaCtpService.class);
 
     private final CtpCliente ctp;
 
@@ -47,7 +53,17 @@ public class LectorRutaCtpService {
                         .paradasDeRecorrido(ruta.id(), ramal.id(), d.id())
                         .stream()
                         .map(this::aParada)
+                        .sorted(Comparator.comparingInt(ParadaImportada::orden))
                         .toList();
+
+                List<Coordenada> puntosParadas = paradas.stream()
+                        .map(p -> new Coordenada(p.x(), p.y()))
+                        .toList();
+
+                List<Coordenada> trazadoOrientado = GeometriaWkt.orientarSegunParadas(w.trazado(), puntosParadas);
+                if (trazadoOrientado != w.trazado()) {
+                    log.info("Geometria invertida corregida para recorrido {}", d.codigo());
+                }
                 desplazamientos.add(new DesplazamientoImportado(
                         d.id(), d.codigo(), w.sentido(), w.longitudM(), w.estado(),
                         w.trazado(), paradas));
