@@ -36,21 +36,23 @@ public class RutaLecturaDAO {
      */
     public List<RutaResumenDTO> obtenerRutas() {
         String sql = """
-            SELECT r.codigo_ctp,
-                   COALESCE(r.nombre, (
-                       SELECT b.descripcion
-                       FROM ramales b
-                       WHERE EXISTS(
-                           SELECT 1 FROM recorridos d
-                                    WHERE SPLIT_PART(d.codigo_ctp, '-', 1) = r.codigo_ctp
-                                    AND d.activo = true
-                       )
-                       ORDER BY b.codigo_ctp
-                       LIMIT 1
-                   )) AS name
-            FROM rutas r
-            ORDER BY r.codigo_ctp
-        """;
+        SELECT r.codigo_ctp,
+               COALESCE(r.nombre, (
+                   SELECT b.descripcion
+                   FROM ramales b
+                   WHERE b.ruta_id = r.id
+                   ORDER BY b.codigo_ctp
+                   LIMIT 1
+               )) AS name
+        FROM rutas r
+        WHERE EXISTS (
+            SELECT 1
+            FROM recorridos d
+            WHERE SPLIT_PART(d.codigo_ctp, '-', 1) = r.codigo_ctp
+              AND d.activo = true
+        )
+        ORDER BY r.codigo_ctp
+    """;
 
         return jdbc.query(sql,
                 (rs, rowNum) -> new RutaResumenDTO(
