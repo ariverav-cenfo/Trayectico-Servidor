@@ -13,4 +13,9 @@ import java.math.BigDecimal;
 public record LocalizacionRequestDTO(
         @JsonProperty("lat") BigDecimal lat,
         @JsonProperty("lon") BigDecimal lon
-) {}
+) {
+    @Override
+    public String toString() {
+        return "LocalizacionRequestDTO[lat=***, lon=***]";
+    }
+}

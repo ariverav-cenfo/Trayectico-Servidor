@@ -1,18 +1,25 @@
 package com.example.trayecticoservidor.dto;
+
+import java.util.List;
+
 /**
- *Propósito: Contener los datos esenciales de un desplazamiento o recorrido individual.
- *Funcionalidad:
- *Es el nivel más bajo en la jerarquía del JSON expuesto en "GET /rutas/{codigo}".
- *Le indica al frontend si el recorrido está habilitado (activo) y hacia dónde se dirige (sentido).
- *Deliberadamente omite las paradas y el trazado geográfico (geometría) por ahora,
- *garantizando que la carga inicial de los detalles de la ruta sea rápida.
- *@param codigoRecorrido El identificador del recorrido.
- *@param sentidoRecorrido La dirección del trayecto.
- *@param activo Bandera booleana que indica si el recorrido está operativo.
+ * Contiene los datos de un desplazamiento o recorrido individual de una ruta,
+ * incluyendo sus paradas ordenadas y el trazado geográfico en GeoJSON LineString (WGS84).
+ *
+ * @param codigoRecorrido  Identificador del recorrido.
+ * @param sentidoRecorrido Dirección del trayecto.
+ * @param activo           Indica si el recorrido está operativo.
+ * @param paradas          Lista ordenada de paradas del recorrido.
+ * @param geometria        Trazado del recorrido como GeoJSON LineString [lon, lat] en WGS84.
  */
 public record RecorridoResumenDTO(
         String codigoRecorrido,
         String sentidoRecorrido,
-        boolean activo
-){
+        boolean activo,
+        List<ParadaRecorridoDTO> paradas,
+        GeoJsonLineStringDTO geometria
+) {
+    public RecorridoResumenDTO(String codigoRecorrido, String sentidoRecorrido, boolean activo) {
+        this(codigoRecorrido, sentidoRecorrido, activo, List.of(), null);
+    }
 }

@@ -11,6 +11,10 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtValidationException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.junit.jupiter.api.BeforeEach;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 
 import java.util.List;
 
@@ -32,6 +36,67 @@ class SecurityConfigTest extends AbstractIntegrationTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @MockitoBean
+    private Clock clock;
+
+    private static final Instant INSTANTE_BASE = Instant.parse("2026-11-28T10:00:00Z");
+
+    @BeforeEach
+    void configurarRelojBase() {
+        when(clock.instant()).thenReturn(INSTANTE_BASE);
+    }
+
+    @Test
+    void sesionInactivaMasDe15Minutos_retorna401() throws Exception {
+        String tokenPrueba = "token-inactivo-15m";
+
+        // 1. Primera petición en t = 0 min -> pasa y registra actividad
+        when(clock.instant()).thenReturn(INSTANTE_BASE);
+        mockMvc.perform(get("/api/usuarios/yo")
+                        .with(jwt()
+                                .jwt(t -> t.tokenValue(tokenPrueba).claim("email", "usuario@ejemplo.com"))
+                                .authorities(new SimpleGrantedAuthority("ROLE_USUARIO"))))
+                .andExpect(status().isOk());
+
+        // 2. Segunda petición en t = 15 min + 1 seg -> rechazada por inactividad
+        when(clock.instant()).thenReturn(INSTANTE_BASE.plus(Duration.ofMinutes(15).plusSeconds(1)));
+        mockMvc.perform(get("/api/usuarios/yo")
+                        .with(jwt()
+                                .jwt(t -> t.tokenValue(tokenPrueba).claim("email", "usuario@ejemplo.com"))
+                                .authorities(new SimpleGrantedAuthority("ROLE_USUARIO"))))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.codigo_error").value("SESION_EXPIRADA"));
+    }
+
+    @Test
+    void sesionActivaDentroDe15Minutos_renuevaTiempoYPermiteAcceso() throws Exception {
+        String tokenPrueba = "token-activo-renovado";
+
+        // 1. Petición inicial en t = 0 min
+        when(clock.instant()).thenReturn(INSTANTE_BASE);
+        mockMvc.perform(get("/api/usuarios/yo")
+                        .with(jwt()
+                                .jwt(t -> t.tokenValue(tokenPrueba).claim("email", "usuario@ejemplo.com"))
+                                .authorities(new SimpleGrantedAuthority("ROLE_USUARIO"))))
+                .andExpect(status().isOk());
+
+        // 2. Petición en t = 10 min -> sigue activa y renueva el contador
+        when(clock.instant()).thenReturn(INSTANTE_BASE.plus(Duration.ofMinutes(10)));
+        mockMvc.perform(get("/api/usuarios/yo")
+                        .with(jwt()
+                                .jwt(t -> t.tokenValue(tokenPrueba).claim("email", "usuario@ejemplo.com"))
+                                .authorities(new SimpleGrantedAuthority("ROLE_USUARIO"))))
+                .andExpect(status().isOk());
+
+        // 3. Petición en t = 20 min (solo 10 min desde la última actividad) -> sigue activa
+        when(clock.instant()).thenReturn(INSTANTE_BASE.plus(Duration.ofMinutes(20)));
+        mockMvc.perform(get("/api/usuarios/yo")
+                        .with(jwt()
+                                .jwt(t -> t.tokenValue(tokenPrueba).claim("email", "usuario@ejemplo.com"))
+                                .authorities(new SimpleGrantedAuthority("ROLE_USUARIO"))))
+                .andExpect(status().isOk());
+    }
 
     // Reemplaza el decodificador de Google: permite simular tokens rechazados sin ir a internet
     @MockitoBean
