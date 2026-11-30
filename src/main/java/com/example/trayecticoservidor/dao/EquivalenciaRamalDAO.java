@@ -7,6 +7,8 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Types;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -17,7 +19,7 @@ import java.util.Set;
 
 /**
  * DAO de la tabla {@code equivalencias_ramales}: guarda qué ramal de ARESEP corresponde
- * a cada ramal del CTP (SCRUM-91).
+ * a cada ramal del CTP (SCRUM-91) y si el ramal acepta pago electrónico (SCRUM-118).
  */
 @Repository
 public class EquivalenciaRamalDAO {
@@ -60,6 +62,29 @@ public class EquivalenciaRamalDAO {
         GROUP BY b.codigo_ctp
         """;
 
+    /**
+     * Pago electrónico de cada ramal de una ruta del CTP (RF-TP-03). Solo trae los ramales con el
+     * dato registrado: los que no tienen equivalencia o lo tienen en NULL no aparecen.
+     */
+    private static final String PAGO_ELECTRONICO_RUTA = """
+        SELECT b.codigo_ctp AS codigo_ramal, e.acepta_pago_electronico
+        FROM rutas r
+        JOIN ramales b ON b.ruta_id = r.id
+        JOIN equivalencias_ramales e ON e.id_ramal_ctp = b.id_ctp
+        WHERE r.codigo_ctp = ?
+          AND e.acepta_pago_electronico IS NOT NULL
+        """;
+
+    /**
+     * Guarda el medio de pago de un ramal que ya tiene equivalencia. Si el ramal no tiene fila en
+     * {@code equivalencias_ramales}, no cambia nada.
+     */
+    private static final String ACTUALIZAR_PAGO_ELECTRONICO = """
+        UPDATE equivalencias_ramales
+        SET acepta_pago_electronico = ?
+        WHERE id_ramal_ctp = ?
+        """;
+
     private final JdbcTemplate jdbc;
 
     /**
@@ -74,7 +99,7 @@ public class EquivalenciaRamalDAO {
     /**
      * Inserta o actualiza las equivalencias en una sola transacción. Si el ramal del CTP ya tiene
      * equivalencia, se actualizan los datos de ARESEP, pero {@code acepta_pago_electronico} se
-     * conserva, porque se llena a mano.
+     * conserva, porque se carga aparte desde {@code data/medios-pago-ramales.csv} (SCRUM-118).
      *
      * @param equivalencias equivalencias que se van a guardar; cada ramal del CTP debe existir en {@code ramales}.
      */
@@ -139,6 +164,45 @@ public class EquivalenciaRamalDAO {
             tarifas.put(rs.getString("codigo_ramal"), mapearTarifa(rs));
         }, codigoRuta);
         return tarifas;
+    }
+
+    /**
+     * Busca en una sola consulta si los ramales de una ruta del CTP aceptan pago electrónico
+     * (RF-TP-03).
+     *
+     * @param codigoRuta código del CTP de la ruta ({@code rutas.codigo_ctp}), p. ej. {@code 0002}.
+     * @return {@code acepta_pago_electronico} por código del CTP del ramal; los ramales sin el dato
+     *         registrado no aparecen. Si la ruta no existe, el mapa está vacío.
+     */
+    public Map<String, Boolean> buscarPagoElectronicoPorCodigoRuta(String codigoRuta) {
+        Map<String, Boolean> pagos = new HashMap<>();
+        jdbc.query(PAGO_ELECTRONICO_RUTA, rs -> {
+            pagos.put(rs.getString("codigo_ramal"), rs.getBoolean("acepta_pago_electronico"));
+        }, codigoRuta);
+        return pagos;
+    }
+
+    /**
+     * Guarda en una sola transacción si cada ramal acepta pago electrónico (SCRUM-118). Solo
+     * cambian los ramales que ya tienen equivalencia; los demás se ignoran.
+     *
+     * @param pagos medio de pago por id del CTP del ramal ({@code ramales.id_ctp}): {@code true}
+     *              (efectivo y pago electrónico), {@code false} (solo efectivo) o {@code null}
+     *              (sin dato, la columna queda en NULL).
+     * @return cantidad de equivalencias actualizadas.
+     */
+    @Transactional
+    public int actualizarPagoElectronico(Map<Integer, Boolean> pagos) {
+        List<Object[]> filas = new ArrayList<>();
+        pagos.forEach((idRamalCtp, acepta) -> filas.add(new Object[]{acepta, idRamalCtp}));
+        int[] actualizadas = jdbc.batchUpdate(ACTUALIZAR_PAGO_ELECTRONICO, filas,
+                new int[]{Types.BOOLEAN, Types.INTEGER});
+        int total = 0;
+        for (int cantidad : actualizadas) {
+            // Los ramales sin equivalencia devuelven 0 filas actualizadas.
+            total += Math.max(cantidad, 0);
+        }
+        return total;
     }
 
     /**

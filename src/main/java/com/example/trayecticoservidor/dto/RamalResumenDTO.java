@@ -13,21 +13,25 @@ import java.util.List;
  *@param nombreRamal El nombre o descripción del ramal.
  *@param recorridos Colección de recorridos asociados a este ramal.
  *@param tarifa Tarifa del ramal según ARESEP, o {@code null} si no hay tarifa disponible.
+ *@param aceptaPagoElectronico {@code true} si acepta efectivo y pago electrónico, {@code false}
+ *       si solo acepta efectivo, o {@code null} si el medio de pago no está registrado (RF-TP-03).
  */
 public record RamalResumenDTO(
         String codigoRamal,
         String nombreRamal,
         TarifaRamalDTO tarifa,
+        Boolean aceptaPagoElectronico,
         List<RecorridoResumenDTO> recorridos
 ) {
 
     /**
-     * Devuelve una copia de este ramal con la tarifa indicada.
+     * Devuelve una copia de este ramal con la tarifa y el medio de pago indicados.
      *
      * @param tarifa Tarifa del ramal, o {@code null} si no hay tarifa disponible.
-     * @return un ramal igual a este, con la tarifa.
+     * @param aceptaPagoElectronico Medio de pago del ramal, o {@code null} si no está registrado.
+     * @return un ramal igual a este, con la tarifa y el medio de pago.
      */
-    public RamalResumenDTO conTarifa(TarifaRamalDTO tarifa) {
-        return new RamalResumenDTO(codigoRamal, nombreRamal, tarifa, recorridos);
+    public RamalResumenDTO conTarifaYPago(TarifaRamalDTO tarifa, Boolean aceptaPagoElectronico) {
+        return new RamalResumenDTO(codigoRamal, nombreRamal, tarifa, aceptaPagoElectronico, recorridos);
     }
 }

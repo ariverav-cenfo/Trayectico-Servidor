@@ -23,7 +23,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * Pruebas de los endpoints de {@link RutaController} contra PostgreSQL con Testcontainers.
  * Antes de cada prueba se cargan los datos de {@code datos-prueba-rutas.sql}: la ruta 0002 con
- * los ramales 0002-A (con tarifa de ARESEP) y 0002-B (sin tarifa).
+ * los ramales 0002-A (con tarifa de ARESEP y pago electrónico) y 0002-B (sin tarifa ni medio de pago).
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -101,6 +101,23 @@ public class RutaControllerTest {
                 .andExpect(jsonPath("$.ramales[0].tarifa.exacta").value(true))
                 .andExpect(jsonPath("$.ramales[1].codigo_ramal").value("0002-B"))
                 .andExpect(jsonPath("$.ramales[1].tarifa").value(nullValue()));
+    }
+
+    /**
+     * Cada ramal trae su medio de pago; el que no lo tiene registrado trae
+     * {@code acepta_pago_electronico: null} para que el cliente muestre que no está disponible
+     * (SCRUM-118). Se consulta sin sesión, como el resto del detalle público.
+     *
+     * @throws Exception si falla la petición simulada.
+     */
+    @Test
+    void debeIncluirElMedioDePagoDeCadaRamalONullSiNoTiene() throws Exception {
+        mockMvc.perform(get("/api/rutas/0002"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ramales[0].codigo_ramal").value("0002-A"))
+                .andExpect(jsonPath("$.ramales[0].acepta_pago_electronico").value(true))
+                .andExpect(jsonPath("$.ramales[1].codigo_ramal").value("0002-B"))
+                .andExpect(jsonPath("$.ramales[1].acepta_pago_electronico").value(nullValue()));
     }
 
     /**
