@@ -128,7 +128,7 @@ public class RutaLecturaDAO {
             } while (rs.next());
 
             List<RamalResumenDTO> ramales = ramalesMap.values().stream()
-                    .map(b -> new RamalResumenDTO(b.codigo, b.nombre, null, b.desplazamientos))
+                    .map(b -> new RamalResumenDTO(b.codigo, b.nombre, null, null, b.desplazamientos))
                     .toList();
 
             return new RutaDetalleDTO(codigo, routeName, ramales);

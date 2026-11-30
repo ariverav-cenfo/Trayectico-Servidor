@@ -36,5 +36,7 @@ INSERT INTO tarifas_aresep (codigo_ruta, nombre_ruta, codigo_ramal, nombre_ramal
 VALUES ('02', 'SAN JOSE-SABANA-CEMENTERIO', 'R0012', 'SAN JOSE-SABANA-CEMENTERIO', 'T0012',
         'SAN JOSE-SABANA-CEMENTERIO', 240.00, 0.00, '2026-09-04');
 
-INSERT INTO equivalencias_ramales (id_ramal_ctp, codigo_ruta_aresep, codigo_ramal_aresep, tipo_coincidencia, puntaje)
-VALUES (2, '02', 'R0012', 'NOMBRE_EXACTO', 1.00);
+-- SCRUM-118: 0002-A acepta pago electrónico; 0002-B no tiene equivalencia, así que su medio de pago sale en null.
+INSERT INTO equivalencias_ramales (id_ramal_ctp, codigo_ruta_aresep, codigo_ramal_aresep, tipo_coincidencia, puntaje,
+                                   acepta_pago_electronico)
+VALUES (2, '02', 'R0012', 'NOMBRE_EXACTO', 1.00, TRUE);

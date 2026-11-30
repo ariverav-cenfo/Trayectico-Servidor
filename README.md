@@ -262,7 +262,7 @@ FROM tarifas_aresep;
 SELECT codigo_ruta, codigo_fraccion, nombre_fraccion, tarifa_regular, fecha_vigencia
 FROM tarifas_aresep
 ORDER BY codigo_fraccion
-LIMIT 20;
+    LIMIT 20;
 ```
 
 Repetir la importación y consultar de nuevo. Si ARESEP devuelve los mismos
@@ -379,8 +379,8 @@ SELECT r.codigo_ctp AS ruta,
        count(DISTINCT b.id) AS ramales,
        count(DISTINCT d.id) AS recorridos
 FROM rutas r
-       LEFT JOIN ramales b ON b.ruta_id = r.id
-       LEFT JOIN recorridos d ON d.ramal_id = b.id
+         LEFT JOIN ramales b ON b.ruta_id = r.id
+         LEFT JOIN recorridos d ON d.ramal_id = b.id
 GROUP BY r.codigo_ctp
 ORDER BY r.codigo_ctp;
 ```
@@ -393,10 +393,10 @@ SELECT s.codigo_ctp AS parada,
        string_agg(DISTINCT r.codigo_ctp, ', ' ORDER BY r.codigo_ctp) AS rutas,
        count(DISTINCT r.id) AS cantidad_rutas
 FROM paradas s
-       JOIN paradas_recorridos sd ON sd.parada_id = s.id
-       JOIN recorridos d ON d.id = sd.recorrido_id
-       JOIN ramales b ON b.id = d.ramal_id
-       JOIN rutas r ON r.id = b.ruta_id
+         JOIN paradas_recorridos sd ON sd.parada_id = s.id
+         JOIN recorridos d ON d.id = sd.recorrido_id
+         JOIN ramales b ON b.id = d.ramal_id
+         JOIN rutas r ON r.id = b.ruta_id
 GROUP BY s.id, s.codigo_ctp, s.descripcion
 HAVING count(DISTINCT r.id) >= 2
 ORDER BY cantidad_rutas DESC, s.codigo_ctp;
@@ -454,8 +454,8 @@ Registrar los siguientes conteos:
 
 ```sql
 SELECT
-    (SELECT COUNT(*) FROM vertices) AS total_vertices,
-    (SELECT COUNT(*) FROM aristas) AS total_aristas;
+        (SELECT COUNT(*) FROM vertices) AS total_vertices,
+        (SELECT COUNT(*) FROM aristas) AS total_aristas;
 ```
 
 Para comprobar que la reconstrucción no genera registros duplicados, ejecutar manualmente nuevamente la función: `construir_grafo()` y repetir la consulta anterior.
@@ -483,13 +483,13 @@ SELECT *
 FROM paradas_recorridos
 WHERE recorrido_id = 2
 ORDER BY orden_parada ASC
-LIMIT 1;
+    LIMIT 1;
 
 SELECT *
 FROM paradas_recorridos
 WHERE recorrido_id = 2
 ORDER BY orden_parada DESC
-LIMIT 1;
+    LIMIT 1;
 ```
 
 Sustituir `2` por el ID obtenido en la consulta anterior.
@@ -513,11 +513,11 @@ Ejecutar `pgr_dijkstra` utilizando los vértices de origen y destino identificad
 ```sql
 SELECT *
 FROM pgr_dijkstra(
-    'SELECT id, source, target, cost, reverse_cost FROM aristas',
-    1334,
-    1354,
-    directed := true
-);
+        'SELECT id, source, target, cost, reverse_cost FROM aristas',
+        1334,
+        1354,
+        directed := true
+     );
 ```
 
 Sustituir `1334` y `1354` por los IDs correspondientes al recorrido consultado.
@@ -589,8 +589,9 @@ Se llena desde `data/equivalencias-ramales.csv` con un importador; nunca a mano 
 - Solo los ramales que ya están importados en `ramales`. El resto se carga cuando se importe
   el catálogo completo del CTP; basta con volver a correr la carga.
 - Solo los ramales de ARESEP que tienen tarifa en `tarifas_aresep`.
-- `acepta_pago_electronico` queda en `NULL` (no verificado). Volver a correr la carga no lo
-  modifica: si alguien lo llenó a mano, se conserva.
+- `acepta_pago_electronico` queda en `NULL` y se llena con la carga de medios de pago
+  (sección "Carga de medios de pago por ramal (SCRUM-118)"). Volver a correr la carga de
+  equivalencias no lo modifica.
 
 El `CHECK` de `tipo_coincidencia` acepta todos los tipos del CSV para que, una vez confirmados
 los ambiguos y parecidos, se puedan cargar sin otra migración.
@@ -609,6 +610,8 @@ terminal y con las credenciales configuradas (sección 10, "Credenciales en Powe
    ```powershell
    .\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--trayectico.importar-equivalencias=data/equivalencias-ramales.csv --spring.main.web-application-type=none"
    ```
+
+5. Cargar los medios de pago (sección "Carga de medios de pago por ramal (SCRUM-118)").
 
 Si se corre antes de importar las rutas, todo se descarta como "ramal no importado"; si se corre
 antes de las tarifas, como "sin tarifa en ARESEP". En ambos casos basta con completar los pasos
@@ -658,3 +661,65 @@ ARESEP a veces publica el mismo fraccionamiento dos veces (en noviembre de 2026,
 cambiaba el promedio de kilómetros). Si las dos filas tienen la misma ruta, ramal, tarifas y fecha
 de vigencia, se importa la primera y queda un `WARN` en la salida. Si alguno de esos datos cambia,
 la importación se rechaza completa, porque no se puede saber cuál tarifa es la correcta.
+
+## Carga de medios de pago por ramal (SCRUM-118)
+
+El detalle de una ruta (`GET /api/rutas/{codigo}`) indica en cada ramal si acepta pago
+electrónico (`acepta_pago_electronico`). El dato se guarda en `equivalencias_ramales` y se llena
+desde `data/medios-pago-ramales.csv` con un importador; nunca a mano en la base.
+
+### De dónde sale el dato
+
+ARESEP no publica qué ramales aceptan pago electrónico, así que el CSV es un **dato de referencia**
+que armó el equipo con autorización del profesor. La nota con el criterio está en el Drive del
+equipo. En resumen, se apoya en el plan del Banco Central para el pago sin contacto en buses
+(SINPE-TP): primero la GAM y después las demás regiones.
+
+- `true`: la descripción del ramal menciona un lugar de la GAM. La app muestra
+  "Efectivo y tarjeta sin contacto (SINPE-TP)".
+- `false`: menciona un lugar fuera de la GAM, aunque salga de San José. La app muestra "Solo efectivo".
+- Vacío: no hay una pista clara. Queda en `NULL` y la app muestra "Medio de pago no disponible".
+
+La columna `criterio` explica el valor de cada fila, por ejemplo `GAM: Hatillo` o
+`Fuera de la GAM: Limon`.
+
+### Formato del CSV
+
+```
+codigo_ruta_ctp,id_ramal_ctp,codigo_ramal_ctp,descripcion_ctp,acepta_pago_electronico,criterio
+```
+
+Trae los 1485 ramales de `equivalencias-ramales.csv`, así que no hay que tocarlo si se importan
+más rutas. Para corregir un ramal, se cambia su fila en el CSV (y su `criterio`) y se vuelve a
+correr la carga. El importador rechaza el archivo completo, sin guardar nada, si una fila tiene
+un valor distinto de `true`, `false` o vacío, o si un ramal aparece dos veces.
+
+### Ejecutar la carga
+
+Va después de cargar las equivalencias (paso 5 del orden de carga de SCRUM-91), en la misma
+terminal y con las credenciales configuradas (sección 10, "Credenciales en PowerShell"):
+
+```powershell
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--trayectico.importar-medios-pago=data/medios-pago-ramales.csv --spring.main.web-application-type=none"
+```
+
+Solo cambian los ramales que tienen equivalencia; los demás no tienen fila en
+`equivalencias_ramales` y siguen sin medio de pago. Repetirla deja la base igual que el archivo.
+
+La confirmación es la línea `Carga de medios de pago terminada`. El 30 de noviembre de 2026, con
+las rutas de SCRUM-87, dio: 1485 filas leídas (719 con pago electrónico, 674 solo efectivo,
+92 sin dato) y 37 ramales con equivalencia actualizados.
+
+### Comprobar los datos
+
+Desde PowerShell, sin pgAdmin:
+
+```powershell
+"SELECT b.codigo_ctp, e.acepta_pago_electronico FROM ramales b JOIN equivalencias_ramales e ON e.id_ramal_ctp = b.id_ctp ORDER BY 1;" | docker exec -i postgres_db sh -c 'psql -U $POSTGRES_USER -d TrayecticoDB'
+```
+
+Pruebas (usan Testcontainers, Docker Desktop tiene que estar abierto):
+
+```powershell
+.\mvnw.cmd test "-Dtest=EquivalenciaRamalDAOTest,TarifaServiceImplTest,RutaControllerTest,CargaMediosPagoServiceTest"
+```
