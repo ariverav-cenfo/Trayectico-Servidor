@@ -1,0 +1,1764 @@
+diff --git a/pom.xml b/pom.xml
+index 61b5031..a288962 100644
+--- a/pom.xml
++++ b/pom.xml
+@@ -28,6 +28,7 @@
+     </scm>
+     <properties>
+         <java.version>25</java.version>
++        <spring-ai.version>2.0.1</spring-ai.version>
+     </properties>
+     <dependencyManagement>
+         <dependencies>
+@@ -38,6 +39,13 @@
+                 <type>pom</type>
+                 <scope>import</scope>
+             </dependency>
++            <dependency>
++                <groupId>org.springframework.ai</groupId>
++                <artifactId>spring-ai-bom</artifactId>
++                <version>${spring-ai.version}</version>
++                <type>pom</type>
++                <scope>import</scope>
++            </dependency>
+         </dependencies>
+     </dependencyManagement>
+     <dependencies>
+@@ -171,6 +179,11 @@
+             <scope>test</scope>
+         </dependency>
+ 
++        <dependency>
++            <groupId>org.springframework.ai</groupId>
++            <artifactId>spring-ai-starter-model-openai</artifactId>
++        </dependency>
++
+     </dependencies>
+     <build>
+         <plugins>
+diff --git a/src/main/java/com/example/trayecticoservidor/client/PhotonClient.java b/src/main/java/com/example/trayecticoservidor/client/PhotonClient.java
+new file mode 100644
+index 0000000..4ab33a3
+--- /dev/null
++++ b/src/main/java/com/example/trayecticoservidor/client/PhotonClient.java
+@@ -0,0 +1,116 @@
++package com.example.trayecticoservidor.client;
++
++import com.fasterxml.jackson.databind.JsonNode;
++import com.fasterxml.jackson.databind.ObjectMapper;
++import org.slf4j.Logger;
++import org.slf4j.LoggerFactory;
++import org.springframework.beans.factory.annotation.Value;
++import org.springframework.stereotype.Component;
++
++import java.io.IOException;
++import java.net.URI;
++import java.net.URLEncoder;
++import java.net.http.HttpClient;
++import java.net.http.HttpRequest;
++import java.net.http.HttpResponse;
++import java.nio.charset.StandardCharsets;
++import java.time.Duration;
++
++/**
++ * Cliente encargado de consultar el servicio de geocodificación Photon.
++ */
++@Component
++public class PhotonClient {
++
++    private static final Logger LOG = LoggerFactory.getLogger(PhotonClient.class);
++
++    private static final double CENTRO_LAT = 9.9281;
++    private static final double CENTRO_LON = -84.0907;
++
++    private static final double LAT_MIN = 9.75;
++    private static final double LAT_MAX = 10.15;
++    private static final double LON_MIN = -84.45;
++    private static final double LON_MAX = -83.75;
++
++    private static final int LIMITE_RESULTADOS = 5;
++
++    private final URI url;
++    private final Duration tiempoEspera;
++    private final HttpClient http;
++    private final ObjectMapper mapper;
++
++    /**
++     * Construye el cliente de Photon.
++     *
++     * @param url URL del servicio Photon.
++     * @param segundosTiempoEspera Tiempo máximo de espera de la respuesta.
++     * @param mapper Conversor JSON de Jackson.
++     */
++    public PhotonClient(
++            @Value("${photon.url:https://photon.komoot.io/api/}") URI url,
++            @Value("${photon.timeout-seconds:15}") long segundosTiempoEspera,
++            ObjectMapper mapper) {
++
++        this.url = url;
++        this.tiempoEspera = Duration.ofSeconds(segundosTiempoEspera);
++        this.mapper = mapper;
++        this.http = HttpClient.newBuilder()
++                .connectTimeout(Duration.ofSeconds(15))
++                .build();
++    }
++
++    /**
++     * Consulta Photon utilizando el nombre de un lugar.
++     *
++     * @param nombre Nombre del lugar que se desea buscar.
++     * @return Respuesta JSON de Photon.
++     * @throws IllegalStateException Si ocurre un error de comunicación o la respuesta es inválida.
++     */
++    public JsonNode buscar(String nombre) {
++
++        String consulta = URLEncoder.encode(nombre, StandardCharsets.UTF_8);
++
++        String parametros = "?q=" + consulta
++                + "&limit=" + LIMITE_RESULTADOS
++                + "&lat=" + CENTRO_LAT
++                + "&lon=" + CENTRO_LON
++                + "&bbox=" + LON_MIN + "," + LAT_MIN + "," + LON_MAX + "," + LAT_MAX;
++
++        URI uriConsulta = URI.create(url.toString() + parametros);
++
++        HttpRequest solicitud = HttpRequest.newBuilder(uriConsulta)
++                .timeout(tiempoEspera)
++                .header("Accept", "application/json")
++                .GET()
++                .build();
++
++        try {
++            HttpResponse<String> respuesta = http.send(
++                    solicitud,
++                    HttpResponse.BodyHandlers.ofString()
++            );
++
++            if (respuesta.statusCode() != 200) {
++                throw new IllegalStateException(
++                        "Photon devolvió HTTP " + respuesta.statusCode()
++                );
++            }
++
++            JsonNode raiz = mapper.readTree(respuesta.body());
++
++            if (raiz == null || !raiz.path("features").isArray()) {
++                throw new IllegalStateException("Respuesta inválida de Photon");
++            }
++
++            return raiz;
++
++        } catch (InterruptedException e) {
++            Thread.currentThread().interrupt();
++            throw new IllegalStateException("Consulta a Photon interrumpida", e);
++
++        } catch (IOException e) {
++            LOG.error("No se pudo consultar el servicio Photon", e);
++            throw new IllegalStateException("No se pudo comunicar con Photon", e);
++        }
++    }
++}
+diff --git a/src/main/java/com/example/trayecticoservidor/config/ErroresSeguridadHandler.java b/src/main/java/com/example/trayecticoservidor/config/ErroresSeguridadHandler.java
+new file mode 100644
+index 0000000..e3988ca
+--- /dev/null
++++ b/src/main/java/com/example/trayecticoservidor/config/ErroresSeguridadHandler.java
+@@ -0,0 +1,87 @@
++package com.example.trayecticoservidor.config;
++
++import com.example.trayecticoservidor.dto.ErrorResponseDTO;
++import jakarta.servlet.http.HttpServletRequest;
++import jakarta.servlet.http.HttpServletResponse;
++import org.springframework.http.HttpHeaders;
++import org.springframework.http.HttpStatus;
++import org.springframework.http.MediaType;
++import org.springframework.security.access.AccessDeniedException;
++import org.springframework.security.core.AuthenticationException;
++import org.springframework.security.web.AuthenticationEntryPoint;
++import org.springframework.security.web.access.AccessDeniedHandler;
++import org.springframework.stereotype.Component;
++import tools.jackson.databind.ObjectMapper;
++
++import java.io.IOException;
++import java.nio.charset.StandardCharsets;
++import java.time.LocalDateTime;
++import java.util.List;
++
++/**
++ * Responde los errores de seguridad (401 y 403) con el formato de error de la API
++ * y un mensaje genérico. No revela si el token venció, es falso o es de otra aplicación,
++ * ni por qué se negó el acceso.
++ */
++@Component
++public class ErroresSeguridadHandler implements AuthenticationEntryPoint, AccessDeniedHandler {
++
++    public static final String CODIGO_NO_AUTENTICADO = "NO_AUTENTICADO";
++    public static final String CODIGO_ACCESO_DENEGADO = "ACCESO_DENEGADO";
++    public static final String MENSAJE_NO_AUTENTICADO = "La sesión no es válida. Inicie sesión de nuevo.";
++    public static final String MENSAJE_ACCESO_DENEGADO = "No tiene permiso para realizar esta acción.";
++
++    private final ObjectMapper objectMapper;
++
++    /**
++     * Crea el manejador con el ObjectMapper de la aplicación.
++     *
++     * @param objectMapper convierte la respuesta de error a JSON
++     */
++    public ErroresSeguridadHandler(ObjectMapper objectMapper) {
++        this.objectMapper = objectMapper;
++    }
++
++    /**
++     * Responde 401 cuando no hay token o el token no es válido.
++     * La cabecera WWW-Authenticate va sin error_description para no dar detalles.
++     *
++     * @param request petición rechazada
++     * @param response respuesta donde se escribe el error
++     * @param excepcion motivo del rechazo; no se envía al cliente
++     * @throws IOException si falla la escritura de la respuesta
++     */
++    @Override
++    public void commence(HttpServletRequest request, HttpServletResponse response,
++                         AuthenticationException excepcion) throws IOException {
++        response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
++        escribirError(request, response, HttpStatus.UNAUTHORIZED, CODIGO_NO_AUTENTICADO, MENSAJE_NO_AUTENTICADO);
++    }
++
++    /**
++     * Responde 403 cuando el usuario está autenticado pero no tiene el rol requerido.
++     *
++     * @param request petición rechazada
++     * @param response respuesta donde se escribe el error
++     * @param excepcion motivo del rechazo; no se envía al cliente
++     * @throws IOException si falla la escritura de la respuesta
++     */
++    @Override
++    public void handle(HttpServletRequest request, HttpServletResponse response,
++                       AccessDeniedException excepcion) throws IOException {
++        escribirError(request, response, HttpStatus.FORBIDDEN, CODIGO_ACCESO_DENEGADO, MENSAJE_ACCESO_DENEGADO);
++    }
++
++    /**
++     * Escribe el error en formato JSON con la estructura de ErrorResponseDTO.
++     */
++    private void escribirError(HttpServletRequest request, HttpServletResponse response, HttpStatus estado,
++                               String codigo, String mensaje) throws IOException {
++        ErrorResponseDTO error = new ErrorResponseDTO(
++                estado.value(), codigo, mensaje, List.of(), LocalDateTime.now(), request.getRequestURI());
++        response.setStatus(estado.value());
++        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
++        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
++        objectMapper.writeValue(response.getOutputStream(), error);
++    }
++}
+\ No newline at end of file
+diff --git a/src/main/java/com/example/trayecticoservidor/config/JacksonConfig.java b/src/main/java/com/example/trayecticoservidor/config/JacksonConfig.java
+new file mode 100644
+index 0000000..831604f
+--- /dev/null
++++ b/src/main/java/com/example/trayecticoservidor/config/JacksonConfig.java
+@@ -0,0 +1,22 @@
++package com.example.trayecticoservidor.config;
++
++import com.fasterxml.jackson.databind.ObjectMapper;
++import org.springframework.context.annotation.Bean;
++import org.springframework.context.annotation.Configuration;
++
++/**
++ * Configuración de Jackson para la serialización y deserialización JSON.
++ */
++@Configuration
++public class JacksonConfig {
++
++    /**
++     * Crea el mapper utilizado para procesar respuestas JSON.
++     *
++     * @return Instancia de ObjectMapper.
++     */
++    @Bean
++    public ObjectMapper objectMapper() {
++        return new ObjectMapper();
++    }
++}
+\ No newline at end of file
+diff --git a/src/main/java/com/example/trayecticoservidor/config/ReasoningFilteringChatModel.java b/src/main/java/com/example/trayecticoservidor/config/ReasoningFilteringChatModel.java
+new file mode 100644
+index 0000000..fb99001
+--- /dev/null
++++ b/src/main/java/com/example/trayecticoservidor/config/ReasoningFilteringChatModel.java
+@@ -0,0 +1,69 @@
++package com.example.trayecticoservidor.config;
++
++import java.util.ArrayList;
++import java.util.HashMap;
++import java.util.List;
++import java.util.Map;
++
++import reactor.core.publisher.Flux;
++
++import org.springframework.ai.chat.messages.AssistantMessage;
++import org.springframework.ai.chat.messages.Message;
++import org.springframework.ai.chat.model.ChatModel;
++import org.springframework.ai.chat.model.ChatResponse;
++import org.springframework.ai.chat.prompt.ChatOptions;
++import org.springframework.ai.chat.prompt.Prompt;
++
++public class ReasoningFilteringChatModel implements ChatModel {
++
++    private static final String REASONING_CONTENT = "reasoningContent";
++
++    private final ChatModel delegate;
++
++    public ReasoningFilteringChatModel(ChatModel delegate) {
++        this.delegate = delegate;
++    }
++
++    @Override
++    public ChatResponse call(Prompt prompt) {
++        return delegate.call(filterPrompt(prompt));
++    }
++
++    @Override
++    public Flux<ChatResponse> stream(Prompt prompt) {
++        return delegate.stream(filterPrompt(prompt));
++    }
++
++    @Override
++    public ChatOptions getOptions() {
++        return delegate.getOptions();
++    }
++
++    private Prompt filterPrompt(Prompt prompt) {
++
++        List<Message> filteredMessages = new ArrayList<>();
++
++        for (Message message : prompt.getInstructions()) {
++
++            if (message instanceof AssistantMessage assistantMessage) {
++
++                Map<String, Object> metadata =
++                        new HashMap<>(assistantMessage.getMetadata());
++
++                metadata.remove(REASONING_CONTENT);
++
++                AssistantMessage filteredMessage =
++                        assistantMessage.mutate()
++                                .properties(metadata)
++                                .build();
++
++                filteredMessages.add(filteredMessage);
++
++            } else {
++                filteredMessages.add(message);
++            }
++        }
++
++        return new Prompt(filteredMessages, prompt.getOptions());
++    }
++}
+diff --git a/src/main/java/com/example/trayecticoservidor/config/SecurityConfig.java b/src/main/java/com/example/trayecticoservidor/config/SecurityConfig.java
+index e68bfde..a40c531 100644
+--- a/src/main/java/com/example/trayecticoservidor/config/SecurityConfig.java
++++ b/src/main/java/com/example/trayecticoservidor/config/SecurityConfig.java
+@@ -32,14 +32,17 @@ public class SecurityConfig {
+      * Configura la cadena de filtros de seguridad HTTP, deshabilitando CSRF,
+      * estableciendo sesiones sin estado, restringiendo el acceso a los endpoints
+      * y validando el token de Google como resource server.
++     * Las rutas bajo /api/admin solo las usa el rol ADMIN.
+      *
+      * @param http instancia de {@link HttpSecurity} a configurar
+      * @param rolJwtConverter asigna el rol según el correo del token
++     * @param erroresSeguridad responde los 401 y 403 con un mensaje genérico
+      * @return la cadena de filtros construida
+      * @throws Exception si ocurre un error durante la configuración de seguridad
+      */
+     @Bean
+-    public SecurityFilterChain securityFilterChain(HttpSecurity http, RolJwtConverter rolJwtConverter) throws Exception {
++    public SecurityFilterChain securityFilterChain(HttpSecurity http, RolJwtConverter rolJwtConverter,
++                                                   ErroresSeguridadHandler erroresSeguridad) throws Exception {
+         http
+                 // Aplica la configuración definida en el bean CorsConfigurationSource
+                 .cors(Customizer.withDefaults())
+@@ -47,12 +50,21 @@ public class SecurityConfig {
+                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                 .authorizeHttpRequests(auth -> auth
+                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+-                        .requestMatchers(HttpMethod.GET, "/api/rutas/**", "/avisos/**", "/viajes/**", "/health").permitAll()
++                        .requestMatchers("/api/admin/**").hasRole(RolJwtConverter.ROL_ADMIN)
++                        .requestMatchers(HttpMethod.GET, "/api/rutas/**", "/api/avisos/**", "/api/viajes/**", "/health").permitAll()
+                         .requestMatchers(HttpMethod.POST, "/api/rutas/buscar").permitAll()
++                        .requestMatchers(HttpMethod.POST, "/api/viajes/interpretar").permitAll()
+                         .anyRequest().authenticated()
+                 )
+-                // Valida el id_token de Google que llega en la cabecera Authorization: Bearer
+-                .oauth2ResourceServer(oauth2 -> oauth2.jwt(jwt -> jwt.jwtAuthenticationConverter(rolJwtConverter)));
++                // Peticiones sin token (401) o sin el rol requerido (403)
++                .exceptionHandling(ex -> ex
++                        .authenticationEntryPoint(erroresSeguridad)
++                        .accessDeniedHandler(erroresSeguridad))
++                // Valida el id_token de Google; los tokens inválidos o vencidos también dan 401 genérico
++                .oauth2ResourceServer(oauth2 -> oauth2
++                        .jwt(jwt -> jwt.jwtAuthenticationConverter(rolJwtConverter))
++                        .authenticationEntryPoint(erroresSeguridad)
++                        .accessDeniedHandler(erroresSeguridad));
+         return http.build();
+     }
+ 
+diff --git a/src/main/java/com/example/trayecticoservidor/controller/InterpretacionViajeController.java b/src/main/java/com/example/trayecticoservidor/controller/InterpretacionViajeController.java
+new file mode 100644
+index 0000000..b05e708
+--- /dev/null
++++ b/src/main/java/com/example/trayecticoservidor/controller/InterpretacionViajeController.java
+@@ -0,0 +1,52 @@
++package com.example.trayecticoservidor.controller;
++
++import com.example.trayecticoservidor.dto.InterpretacionViajeRequestDTO;
++import com.example.trayecticoservidor.dto.InterpretacionViajeResponseDTO;
++import com.example.trayecticoservidor.exception.GroqException;
++import com.example.trayecticoservidor.service.InterpretacionViajeService;
++import org.springframework.http.HttpStatus;
++import org.springframework.http.ResponseEntity;
++import org.springframework.web.bind.annotation.*;
++
++import java.util.Map;
++
++/**
++ * Controlador encargado de recibir solicitudes de interpretación de viajes.
++ */
++@RestController
++@RequestMapping("/api/viajes")
++public class InterpretacionViajeController {
++
++    private final InterpretacionViajeService interpretacionViajeService;
++
++    public InterpretacionViajeController(
++            InterpretacionViajeService interpretacionViajeService) {
++        this.interpretacionViajeService = interpretacionViajeService;
++    }
++
++    /**
++     * Recibe el texto del usuario para interpretar una solicitud de viaje.
++     *
++     * @param solicitud Solicitud que contiene el mensaje del usuario.
++     * @return Respuesta HTTP confirmando la recepción.
++     */
++    @PostMapping("/interpretar")
++    public ResponseEntity<?> interpretar(
++            @RequestBody InterpretacionViajeRequestDTO solicitud) {
++
++        try {
++            InterpretacionViajeResponseDTO resultado =
++                    interpretacionViajeService.extraerOrigenDestino(
++                            solicitud.mensaje()
++                    );
++
++            return ResponseEntity.ok(resultado);
++
++        } catch (GroqException e) {
++            return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
++                    .body(Map.of(
++                            "mensaje", e.getMessage()
++                    ));
++        }
++    }
++}
+\ No newline at end of file
+diff --git a/src/main/java/com/example/trayecticoservidor/controller/UsuarioController.java b/src/main/java/com/example/trayecticoservidor/controller/UsuarioController.java
+index fa40f70..fd011c1 100644
+--- a/src/main/java/com/example/trayecticoservidor/controller/UsuarioController.java
++++ b/src/main/java/com/example/trayecticoservidor/controller/UsuarioController.java
+@@ -14,7 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
+  * Endpoints del usuario autenticado con Google.
+  */
+ @RestController
+-@RequestMapping("/usuarios")
++@RequestMapping("/api/usuarios")
+ public class UsuarioController {
+ 
+     /**
+diff --git a/src/main/java/com/example/trayecticoservidor/dto/InterpretacionViajeRequestDTO.java b/src/main/java/com/example/trayecticoservidor/dto/InterpretacionViajeRequestDTO.java
+new file mode 100644
+index 0000000..d8feb75
+--- /dev/null
++++ b/src/main/java/com/example/trayecticoservidor/dto/InterpretacionViajeRequestDTO.java
+@@ -0,0 +1,11 @@
++package com.example.trayecticoservidor.dto;
++
++/**
++ * Representa la solicitud de interpretación de un viaje.
++ *
++ * @param mensaje Texto escrito por el usuario.
++ */
++public record InterpretacionViajeRequestDTO(
++        String mensaje
++) {
++}
+\ No newline at end of file
+diff --git a/src/main/java/com/example/trayecticoservidor/dto/InterpretacionViajeResponseDTO.java b/src/main/java/com/example/trayecticoservidor/dto/InterpretacionViajeResponseDTO.java
+new file mode 100644
+index 0000000..25fd8e8
+--- /dev/null
++++ b/src/main/java/com/example/trayecticoservidor/dto/InterpretacionViajeResponseDTO.java
+@@ -0,0 +1,11 @@
++package com.example.trayecticoservidor.dto;
++
++import com.fasterxml.jackson.annotation.JsonProperty;
++
++public record InterpretacionViajeResponseDTO(
++        PuntoViajeDTO origen,
++        PuntoViajeDTO destino,
++
++        @JsonProperty("pregunta_aclaracion")
++        String preguntaAclaracion
++) {}
+\ No newline at end of file
+diff --git a/src/main/java/com/example/trayecticoservidor/dto/LugarGeocodificadoDTO.java b/src/main/java/com/example/trayecticoservidor/dto/LugarGeocodificadoDTO.java
+new file mode 100644
+index 0000000..7932c74
+--- /dev/null
++++ b/src/main/java/com/example/trayecticoservidor/dto/LugarGeocodificadoDTO.java
+@@ -0,0 +1,16 @@
++package com.example.trayecticoservidor.dto;
++
++/**
++ * Representa un lugar geocodificado mediante Photon.
++ *
++ * @param nombre Nombre del lugar.
++ * @param detalle Información geográfica adicional.
++ * @param lat Latitud del lugar.
++ * @param lon Longitud del lugar.
++ */
++public record LugarGeocodificadoDTO(
++        String nombre,
++        String detalle,
++        double lat,
++        double lon
++) {}
+\ No newline at end of file
+diff --git a/src/main/java/com/example/trayecticoservidor/dto/OrigenDestinoExtraidoDTO.java b/src/main/java/com/example/trayecticoservidor/dto/OrigenDestinoExtraidoDTO.java
+new file mode 100644
+index 0000000..136ff63
+--- /dev/null
++++ b/src/main/java/com/example/trayecticoservidor/dto/OrigenDestinoExtraidoDTO.java
+@@ -0,0 +1,16 @@
++package com.example.trayecticoservidor.dto;
++
++/**
++ * Representa el origen y destino identificados en una solicitud de viaje.
++ *
++ * @param origen Nombre del lugar de origen identificado.
++ * @param destino Nombre del lugar de destino identificado.
++ * @param preguntaAclaracion Pregunta necesaria cuando un lugar no puede
++ *                           identificarse de forma única.
++ */
++public record OrigenDestinoExtraidoDTO(
++        String origen,
++        String destino,
++        String preguntaAclaracion
++) {
++}
+diff --git a/src/main/java/com/example/trayecticoservidor/dto/PuntoViajeDTO.java b/src/main/java/com/example/trayecticoservidor/dto/PuntoViajeDTO.java
+new file mode 100644
+index 0000000..f5f0759
+--- /dev/null
++++ b/src/main/java/com/example/trayecticoservidor/dto/PuntoViajeDTO.java
+@@ -0,0 +1,7 @@
++package com.example.trayecticoservidor.dto;
++
++public record PuntoViajeDTO(
++        String nombre,
++        double lat,
++        double lon
++) {}
+\ No newline at end of file
+diff --git a/src/main/java/com/example/trayecticoservidor/dto/UsuarioActualDTO.java b/src/main/java/com/example/trayecticoservidor/dto/UsuarioActualDTO.java
+index df733a5..fdb6b17 100644
+--- a/src/main/java/com/example/trayecticoservidor/dto/UsuarioActualDTO.java
++++ b/src/main/java/com/example/trayecticoservidor/dto/UsuarioActualDTO.java
+@@ -1,7 +1,7 @@
+ package com.example.trayecticoservidor.dto;
+ 
+ /**
+- * Datos del usuario autenticado que devuelve "GET /usuarios/yo".
++ * Datos del usuario autenticado que devuelve "GET /api/usuarios/yo".
+  *
+  * @param correo correo de la cuenta de Google
+  * @param rol rol asignado: ADMIN o USUARIO
+diff --git a/src/main/java/com/example/trayecticoservidor/exception/GroqException.java b/src/main/java/com/example/trayecticoservidor/exception/GroqException.java
+new file mode 100644
+index 0000000..b85e8cc
+--- /dev/null
++++ b/src/main/java/com/example/trayecticoservidor/exception/GroqException.java
+@@ -0,0 +1,7 @@
++package com.example.trayecticoservidor.exception;
++
++public class GroqException extends RuntimeException {
++    public GroqException(String message, Throwable cause) {
++        super(message, cause);
++    }
++}
+diff --git a/src/main/java/com/example/trayecticoservidor/service/GeocodificacionService.java b/src/main/java/com/example/trayecticoservidor/service/GeocodificacionService.java
+new file mode 100644
+index 0000000..9303bd2
+--- /dev/null
++++ b/src/main/java/com/example/trayecticoservidor/service/GeocodificacionService.java
+@@ -0,0 +1,186 @@
++package com.example.trayecticoservidor.service;
++
++import com.example.trayecticoservidor.client.PhotonClient;
++import com.example.trayecticoservidor.dto.LugarGeocodificadoDTO;
++import com.fasterxml.jackson.databind.JsonNode;
++import org.springframework.stereotype.Service;
++
++import java.util.ArrayList;
++import java.util.LinkedHashSet;
++import java.util.List;
++import java.util.Set;
++
++/**
++ * Servicio encargado de buscar y transformar lugares geográficos
++ * utilizando el servicio Photon.
++ */
++@Service
++public class GeocodificacionService {
++
++    private static final int MIN_CARACTERES_BUSQUEDA = 3;
++
++    private final PhotonClient photonClient;
++
++    /**
++     * Construye el servicio de geocodificación.
++     *
++     * @param photonClient Cliente encargado de consultar Photon.
++     */
++    public GeocodificacionService(PhotonClient photonClient) {
++        this.photonClient = photonClient;
++    }
++
++    /**
++     * Busca lugares por nombre dentro de los límites geográficos de la GAM.
++     *
++     * <p>Puede devolver cero, uno o varios resultados. Los resultados
++     * se filtran, transforman y eliminan duplicados.</p>
++     *
++     * @param nombre Nombre del lugar que se desea buscar.
++     * @return Lista inmutable de lugares encontrados; vacía si no hay coincidencias.
++     * @throws IllegalArgumentException Si el nombre es nulo, vacío o tiene menos de tres caracteres.
++     * @throws IllegalStateException Si ocurre un error al consultar Photon.
++     */
++    public List<LugarGeocodificadoDTO> buscarLugar(String nombre) {
++
++        if (nombre == null || nombre.isBlank()) {
++            throw new IllegalArgumentException(
++                    "El nombre del lugar es obligatorio"
++            );
++        }
++
++        String consulta = nombre.strip();
++
++        if (consulta.length() < MIN_CARACTERES_BUSQUEDA) {
++            throw new IllegalArgumentException(
++                    "El nombre del lugar debe tener al menos tres caracteres"
++            );
++        }
++
++        JsonNode respuesta = photonClient.buscar(consulta);
++        JsonNode features = respuesta.path("features");
++
++        List<LugarGeocodificadoDTO> lugares = new ArrayList<>();
++        Set<String> lugaresVistos = new LinkedHashSet<>();
++
++        for (JsonNode feature : features) {
++
++            JsonNode properties = feature.path("properties");
++
++            // Se excluyen los resultados que representan rutas.
++            if ("route".equals(properties.path("osm_key").asText())) {
++                continue;
++            }
++
++            JsonNode coordinates = feature.path("geometry").path("coordinates");
++
++            // Se descartan resultados sin coordenadas válidas.
++            if (!coordinates.isArray()
++                    || coordinates.size() < 2
++                    || !coordinates.get(0).isNumber()
++                    || !coordinates.get(1).isNumber()) {
++                continue;
++            }
++
++            // Photon devuelve [lon, lat].
++            double lon = coordinates.get(0).asDouble();
++            double lat = coordinates.get(1).asDouble();
++
++            String nombreLugar = obtenerNombre(properties);
++            String detalle = obtenerDetalle(properties);
++
++            String clave = nombreLugar + "|" + detalle;
++
++            // Se conserva solamente la primera aparición de cada lugar.
++            if (lugaresVistos.add(clave)) {
++                lugares.add(new LugarGeocodificadoDTO(
++                        nombreLugar,
++                        detalle,
++                        lat,
++                        lon
++                ));
++            }
++        }
++
++        // Puede contener cero, uno o varios elementos.
++        return List.copyOf(lugares);
++    }
++
++    /**
++     * Obtiene el nombre del lugar o construye uno utilizando calle y número.
++     *
++     * @param properties Propiedades del resultado de Photon.
++     * @return Nombre del lugar.
++     */
++    private String obtenerNombre(JsonNode properties) {
++
++        String nombre = texto(properties, "name");
++
++        if (nombre != null) {
++            return nombre;
++        }
++
++        String calle = texto(properties, "street");
++        String numero = texto(properties, "housenumber");
++
++        String direccion = String.join(
++                " ",
++                List.of(
++                        calle == null ? "" : calle,
++                        numero == null ? "" : numero
++                )
++        ).strip();
++
++        return direccion.isEmpty() ? "Lugar sin nombre" : direccion;
++    }
++
++    /**
++     * Construye el detalle geográfico utilizando distrito, ciudad y provincia.
++     *
++     * @param properties Propiedades del resultado de Photon.
++     * @return Detalle geográfico sin valores repetidos.
++     */
++    private String obtenerDetalle(JsonNode properties) {
++
++        Set<String> partes = new LinkedHashSet<>();
++
++        agregarSiExiste(partes, texto(properties, "district"));
++        agregarSiExiste(partes, texto(properties, "city"));
++        agregarSiExiste(partes, texto(properties, "state"));
++
++        return String.join(", ", partes);
++    }
++
++    /**
++     * Lee una propiedad de texto de la respuesta de Photon.
++     *
++     * @param properties Propiedades del resultado.
++     * @param campo Nombre de la propiedad.
++     * @return Texto normalizado o null si no existe.
++     */
++    private String texto(JsonNode properties, String campo) {
++
++        JsonNode valor = properties.get(campo);
++
++        if (valor == null || valor.isNull() || !valor.isValueNode()) {
++            return null;
++        }
++
++        String texto = valor.asText().strip();
++
++        return texto.isEmpty() ? null : texto;
++    }
++
++    /**
++     * Agrega un valor al conjunto si existe.
++     *
++     * @param partes Conjunto de valores geográficos.
++     * @param valor Valor que se desea agregar.
++     */
++    private void agregarSiExiste(Set<String> partes, String valor) {
++
++        if (valor != null) {
++            partes.add(valor);
++        }
++    }
++}
+diff --git a/src/main/java/com/example/trayecticoservidor/service/InterpretacionViajeService.java b/src/main/java/com/example/trayecticoservidor/service/InterpretacionViajeService.java
+new file mode 100644
+index 0000000..fea89c5
+--- /dev/null
++++ b/src/main/java/com/example/trayecticoservidor/service/InterpretacionViajeService.java
+@@ -0,0 +1,277 @@
++package com.example.trayecticoservidor.service;
++
++import com.example.trayecticoservidor.dto.InterpretacionViajeResponseDTO;
++import com.example.trayecticoservidor.dto.LugarGeocodificadoDTO;
++import com.example.trayecticoservidor.dto.OrigenDestinoExtraidoDTO;
++import com.example.trayecticoservidor.dto.PuntoViajeDTO;
++import com.example.trayecticoservidor.exception.GroqException;
++import com.example.trayecticoservidor.tool.GeocodificacionTool;
++import org.springframework.ai.chat.client.ChatClient;
++import org.springframework.stereotype.Service;
++
++import com.example.trayecticoservidor.config.ReasoningFilteringChatModel;
++import org.springframework.ai.openai.OpenAiChatModel;
++
++import java.util.List;
++
++/**
++ * Servicio encargado de interpretar solicitudes de viaje mediante IA.
++ */
++@Service
++public class InterpretacionViajeService {
++
++    private final ChatClient chatClient;
++    private final GeocodificacionTool geocodificacionTool;
++    private final GeocodificacionService geocodificacionService;
++
++    /**
++     * Construye el servicio de interpretación utilizando el modelo de chat
++     * con filtrado de metadatos de razonamiento.
++     *
++     * @param openAiChatModel Modelo de chat de OpenAI compatible configurado para Groq.
++     * @param geocodificacionTool Herramienta para buscar y geocodificar lugares.
++     */
++    public InterpretacionViajeService(
++            OpenAiChatModel openAiChatModel,
++            GeocodificacionTool geocodificacionTool,
++            GeocodificacionService geocodificacionService) {
++
++        this.geocodificacionTool = geocodificacionTool;
++        this.geocodificacionService = geocodificacionService;
++
++        this.chatClient = ChatClient.builder(
++                    new ReasoningFilteringChatModel(openAiChatModel)
++        )
++            .defaultSystem("""
++                Eres un asistente encargado de interpretar solicitudes
++                de viaje dentro de la Gran Área Metropolitana de Costa Rica.
++
++                Tu tarea es identificar el lugar de origen y el lugar
++                de destino mencionados por el usuario.
++
++
++                Reglas:
++                1. Extrae únicamente los lugares que el usuario menciona
++                   explícita o claramente en su mensaje.
++                2. No inventes lugares ni completes información que
++                   el usuario no haya proporcionado.
++                3. Debes utilizar la herramienta buscarLugar para consultar
++                   cada lugar y obtener sus coordenadas.
++                4. Si buscarLugar devuelve una lista vacía para un lugar,
++                   no lo consideres válido. Deja su campo correspondiente
++                   en null y explica en preguntaAclaracion que no se encontró.
++                5. Si buscarLugar devuelve varios resultados para un lugar,
++                   no selecciones uno arbitrariamente. Deja su campo
++                   correspondiente en null y utiliza preguntaAclaracion
++                   para solicitar al usuario que seleccione una opción.
++                   Incluye los nombres y detalles geográficos de las opciones.
++                6. Si buscarLugar devuelve exactamente un resultado,
++                   utiliza el nombre de ese resultado.
++                7. Nunca inventes ni estimes coordenadas.
++                8. Si falta el origen o el destino en el mensaje original,
++                   deja el campo correspondiente en null.
++                9. No calcules rutas, distancias ni tiempos de viaje.
++                10. Devuelve únicamente los datos correspondientes
++                    a la estructura solicitada:
++                    origen, destino y preguntaAclaracion.
++                11. Si no se necesita una aclaración, devuelve null
++                    en preguntaAclaracion.
++                12. Las coordenadas geográficas nunca deben ser inventadas,
++                    estimadas, modificadas ni calculadas.
++                13. Las únicas coordenadas válidas son las devueltas
++                    directamente por la herramienta buscarLugar.
++                14. No calcules coordenadas a partir de direcciones,
++                    nombres de lugares u otra información.
++                15. No incluyas coordenadas en la pregunta de aclaración.
++                16. Utiliza los nombres de los lugares devueltos por
++                    buscarLugar cuando exista exactamente una coincidencia.
++                17. No calcules ni proporciones rutas, distancias,
++                    duraciones, tiempos de llegada o instrucciones
++                    de navegación.
++                18. Tu responsabilidad termina al identificar el origen
++                    y destino y determinar si se necesita una aclaración.
++                """)
++            .build();
++    }
++
++    /**
++     * Extrae el origen y destino de un mensaje escrito en lenguaje natural.
++     *
++     * @param mensaje Solicitud de viaje escrita por el usuario.
++     * @return DTO con el origen y destino identificados.
++     */
++    public InterpretacionViajeResponseDTO extraerOrigenDestino(String mensaje) {
++
++        if (mensaje == null || mensaje.isBlank()) {
++            throw new IllegalArgumentException(
++                    "El mensaje del usuario no puede estar vacío."
++            );
++        }
++
++        OrigenDestinoExtraidoDTO resultado;
++
++        try {
++            resultado = chatClient.prompt()
++                    .user(mensaje)
++                    .tools(geocodificacionTool)
++                    .call()
++                    .entity(OrigenDestinoExtraidoDTO.class);
++
++        } catch (RuntimeException e) {
++            throw new GroqException(
++                    "No fue posible procesar la solicitud con el servicio de IA. "
++                            + "Intente nuevamente más tarde.",
++                    e
++            );
++        }
++
++        if (resultado == null) {
++            return new InterpretacionViajeResponseDTO(
++                    null, null,
++                    "No fue posible interpretar su solicitud. "
++                            + "¿Podría indicar el origen y el destino?"
++            );
++        }
++
++        String origen = normalizarLugar(resultado.origen());
++        String destino = normalizarLugar(resultado.destino());
++
++        // Si la IA ya detectó una ambigüedad, se conserva su aclaración.
++        if (resultado.preguntaAclaracion() != null
++                && !resultado.preguntaAclaracion().isBlank()) {
++            return new InterpretacionViajeResponseDTO(
++                    null, null, resultado.preguntaAclaracion()
++            );
++        }
++
++        List<LugarGeocodificadoDTO> origenes = origen != null
++                ? geocodificacionService.buscarLugar(origen)
++                : List.of();
++
++        List<LugarGeocodificadoDTO> destinos = destino != null
++                ? geocodificacionService.buscarLugar(destino)
++                : List.of();
++
++        PuntoViajeDTO puntoOrigen = origenes.size() == 1
++                ? convertirPunto(origenes.get(0))
++                : null;
++
++        PuntoViajeDTO puntoDestino = destinos.size() == 1
++                ? convertirPunto(destinos.get(0))
++                : null;
++
++        String aclaracion = null;
++
++        if (puntoOrigen == null || puntoDestino == null) {
++            aclaracion = generarAclaracionResultados(
++                    origen, destino, origenes, destinos
++            );
++        }
++
++        return new InterpretacionViajeResponseDTO(
++                puntoOrigen,
++                puntoDestino,
++                aclaracion
++        );
++    }
++
++    /**
++     * Normaliza el nombre de un lugar extraído por el modelo.
++     *
++     * @param lugar Nombre del lugar.
++     * @return Nombre sin espacios innecesarios o null si está vacío.
++     */
++    private String normalizarLugar(String lugar) {
++        if (lugar == null || lugar.isBlank()) {
++            return null;
++        }
++
++        return lugar.trim();
++    }
++
++    /**
++     * Genera una pregunta para solicitar los datos de viaje faltantes
++     * o aclarar lugares no identificados de forma única.
++     *
++     * @param resultado Origen y destino extraídos.
++     * @return Pregunta de aclaración o null si no se necesita.
++     */
++    public String generarAclaracion(OrigenDestinoExtraidoDTO resultado) {
++
++        if (resultado == null) {
++            return "No fue posible interpretar su solicitud. "
++                    + "¿Podría indicar el origen y el destino?";
++        }
++
++        if (resultado.preguntaAclaracion() != null
++                && !resultado.preguntaAclaracion().isBlank()) {
++            return resultado.preguntaAclaracion();
++        }
++
++        boolean faltaOrigen = resultado.origen() == null;
++        boolean faltaDestino = resultado.destino() == null;
++
++        if (faltaOrigen && faltaDestino) {
++            return "¿Cuál es el origen y el destino de su viaje?";
++        }
++
++        if (faltaOrigen) {
++            return "¿Desde qué lugar desea iniciar el viaje?";
++        }
++
++        if (faltaDestino) {
++            return "¿Cuál es el destino de su viaje?";
++        }
++
++        return null;
++    }
++
++    private PuntoViajeDTO convertirPunto(LugarGeocodificadoDTO lugar) {
++        return new PuntoViajeDTO(
++                lugar.nombre(),
++                lugar.lat(),
++                lugar.lon()
++        );
++    }
++
++    private String generarAclaracionResultados(
++            String origen,
++            String destino,
++            List<LugarGeocodificadoDTO> origenes,
++            List<LugarGeocodificadoDTO> destinos) {
++
++        StringBuilder pregunta = new StringBuilder();
++
++        if (origen == null || origenes.size() != 1) {
++            pregunta.append(describirProblema("origen", origenes));
++        }
++
++        if (destino == null || destinos.size() != 1) {
++            if (!pregunta.isEmpty()) {
++                pregunta.append(" ");
++            }
++
++            pregunta.append(describirProblema("destino", destinos));
++        }
++
++        return pregunta.toString().trim();
++    }
++
++    private String describirProblema(
++            String tipo,
++            List<LugarGeocodificadoDTO> lugares) {
++
++        if (lugares.isEmpty()) {
++            return "No se encontró el " + tipo
++                    + ". Por favor, indique otro lugar.";
++        }
++
++        String opciones = lugares.stream()
++                .map(lugar -> lugar.nombre() + " (" + lugar.detalle() + ")")
++                .collect(java.util.stream.Collectors.joining("; "));
++
++        return "Para el " + tipo
++                + ", seleccione una de las siguientes opciones: "
++                + opciones + ".";
++    }
++}
+\ No newline at end of file
+diff --git a/src/main/java/com/example/trayecticoservidor/tool/GeocodificacionTool.java b/src/main/java/com/example/trayecticoservidor/tool/GeocodificacionTool.java
+new file mode 100644
+index 0000000..c9f986a
+--- /dev/null
++++ b/src/main/java/com/example/trayecticoservidor/tool/GeocodificacionTool.java
+@@ -0,0 +1,66 @@
++package com.example.trayecticoservidor.tool;
++
++import com.example.trayecticoservidor.dto.LugarGeocodificadoDTO;
++import com.example.trayecticoservidor.service.GeocodificacionService;
++import org.springframework.ai.tool.annotation.Tool;
++import org.springframework.ai.tool.annotation.ToolParam;
++import org.springframework.stereotype.Component;
++
++import java.util.List;
++
++/**
++ * Herramientas de geocodificación disponibles para el modelo de IA.
++ */
++@Component
++public class GeocodificacionTool {
++
++    private final GeocodificacionService geocodificacionService;
++
++    /**
++     * Construye la herramienta de geocodificación.
++     *
++     * @param geocodificacionService Servicio encargado de buscar lugares.
++     */
++    public GeocodificacionTool(GeocodificacionService geocodificacionService) {
++        this.geocodificacionService = geocodificacionService;
++    }
++
++    /**
++     * Busca un lugar por nombre y devuelve las coincidencias encontradas
++     * dentro de la Gran Área Metropolitana.
++     *
++     * <p>El resultado puede contener cero, uno o varios lugares.
++     * El modelo debe utilizar estos resultados para determinar si
++     * necesita solicitar una aclaración al usuario.</p>
++     *
++     * @param nombre Nombre del lugar que se desea buscar.
++     * @return Lista de coincidencias con sus coordenadas geográficas.
++     */
++    @Tool(
++            name = "buscarLugar",
++            description = """
++                Busca un lugar por su nombre dentro de la Gran Área Metropolitana
++                de Costa Rica.
++        
++                Devuelve una lista de coincidencias con nombre, detalle geográfico,
++                latitud y longitud.
++        
++                Si no encuentra coincidencias devuelve una lista vacía.
++                Si encuentra varias coincidencias devuelve todas.
++        
++                Las coordenadas devueltas son las únicas coordenadas válidas
++                que pueden utilizarse para identificar el lugar.
++        
++                No inventes, estimes, modifiques ni calcules coordenadas.
++                No selecciones arbitrariamente entre resultados ambiguos.
++        
++                Esta herramienta únicamente busca y geocodifica lugares.
++                No calcula rutas, distancias ni tiempos de viaje.
++                """
++    )
++    public List<LugarGeocodificadoDTO> buscarLugar(
++            @ToolParam(description = "Nombre del lugar que se desea buscar") String nombre) {
++
++        return geocodificacionService.buscarLugar(nombre);
++    }
++}
+diff --git a/src/main/resources/application.properties b/src/main/resources/application.properties
+index fbf9e51..89fab29 100644
+--- a/src/main/resources/application.properties
++++ b/src/main/resources/application.properties
+@@ -15,4 +15,11 @@ app.cors.allowed-origins=${CORS_ALLOWED_ORIGINS:http://localhost:4200}
+ 
+ spring.security.oauth2.resourceserver.jwt.issuer-uri=https://accounts.google.com
+ spring.security.oauth2.resourceserver.jwt.audiences=${GOOGLE_CLIENT_ID:sin-configurar}
+-app.seguridad.correos-admin=${ADMIN_EMAILS:}
+\ No newline at end of file
++app.seguridad.correos-admin=${ADMIN_EMAILS:}
++
++spring.ai.openai.api-key=${GROQ_API_KEY}
++spring.ai.openai.base-url=${GROQ_BASE_URL}
++spring.ai.openai.chat.options.model=${GROQ_MODEL}
++
++photon.url=https://photon.komoot.io/api/
++photon.timeout-seconds=15
+\ No newline at end of file
+diff --git a/src/test/java/com/example/trayecticoservidor/config/SecurityConfigTest.java b/src/test/java/com/example/trayecticoservidor/config/SecurityConfigTest.java
+index eb39fed..97b3021 100644
+--- a/src/test/java/com/example/trayecticoservidor/config/SecurityConfigTest.java
++++ b/src/test/java/com/example/trayecticoservidor/config/SecurityConfigTest.java
+@@ -6,12 +6,23 @@ import org.springframework.beans.factory.annotation.Autowired;
+ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+ import org.springframework.http.HttpHeaders;
+ import org.springframework.security.core.authority.SimpleGrantedAuthority;
++import org.springframework.security.oauth2.core.OAuth2Error;
++import org.springframework.security.oauth2.jwt.JwtDecoder;
++import org.springframework.security.oauth2.jwt.JwtValidationException;
++import org.springframework.test.context.bean.override.mockito.MockitoBean;
+ import org.springframework.test.web.servlet.MockMvc;
+ 
++import java.util.List;
++
++import static org.hamcrest.Matchers.containsString;
++import static org.hamcrest.Matchers.not;
++import static org.mockito.ArgumentMatchers.anyString;
++import static org.mockito.Mockito.when;
+ import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
+ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
++import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+@@ -22,6 +33,10 @@ class SecurityConfigTest extends AbstractIntegrationTest {
+     @Autowired
+     private MockMvc mockMvc;
+ 
++    // Reemplaza el decodificador de Google: permite simular tokens rechazados sin ir a internet
++    @MockitoBean
++    private JwtDecoder jwtDecoder;
++
+     @Test
+     void endpointsPublicosGet_sinLogin_retornan200() throws Exception {
+         mockMvc.perform(get("/api/rutas"))
+@@ -39,13 +54,14 @@ class SecurityConfigTest extends AbstractIntegrationTest {
+ 
+     @Test
+     void usuarioActual_sinToken_retorna401() throws Exception {
+-        mockMvc.perform(get("/usuarios/yo"))
+-                .andExpect(status().isUnauthorized());
++        mockMvc.perform(get("/api/usuarios/yo"))
++                .andExpect(status().isUnauthorized())
++                .andExpect(jsonPath("$.codigo_error").value(ErroresSeguridadHandler.CODIGO_NO_AUTENTICADO));
+     }
+ 
+     @Test
+     void usuarioActual_conTokenAdmin_retornaCorreoYRol() throws Exception {
+-        mockMvc.perform(get("/usuarios/yo")
++        mockMvc.perform(get("/api/usuarios/yo")
+                         .with(jwt()
+                                 .jwt(token -> token.claim("email", "admin@ejemplo.com"))
+                                 .authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+@@ -81,4 +97,48 @@ class SecurityConfigTest extends AbstractIntegrationTest {
+                 .andExpect(status().isForbidden())
+                 .andExpect(header().doesNotExist(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN));
+     }
++
++    @Test
++    void tokenVencido_retorna401Generico() throws Exception {
++        tokenRechazado_retorna401Generico("Jwt expired at 2026-11-23T10:00:00Z");
++    }
++
++    @Test
++    void tokenDeOtraAplicacion_retorna401Generico() throws Exception {
++        tokenRechazado_retorna401Generico("The aud claim is not valid");
++    }
++
++    @Test
++    void usuarioNoAdmin_enApiAdmin_retorna403Generico() throws Exception {
++        mockMvc.perform(get("/api/admin/rutas")
++                        .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_USUARIO"))))
++                .andExpect(status().isForbidden())
++                .andExpect(jsonPath("$.codigo_error").value(ErroresSeguridadHandler.CODIGO_ACCESO_DENEGADO))
++                .andExpect(jsonPath("$.mensaje").value(ErroresSeguridadHandler.MENSAJE_ACCESO_DENEGADO));
++    }
++
++    @Test
++    void admin_enApiAdmin_pasaLaAutorizacion() throws Exception {
++        // Todavía no hay controladores de admin: 404 significa que la seguridad lo dejó pasar
++        mockMvc.perform(get("/api/admin/rutas")
++                        .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
++                .andExpect(status().isNotFound());
++    }
++
++    /**
++     * Simula que Google rechaza el token y revisa que la respuesta no revele el motivo.
++     *
++     * @param motivo mensaje interno del rechazo, que no debe llegar al cliente
++     */
++    private void tokenRechazado_retorna401Generico(String motivo) throws Exception {
++        when(jwtDecoder.decode(anyString())).thenThrow(new JwtValidationException(
++                motivo, List.of(new OAuth2Error("invalid_token", motivo, null))));
++
++        mockMvc.perform(get("/api/usuarios/yo")
++                        .header(HttpHeaders.AUTHORIZATION, "Bearer token-rechazado"))
++                .andExpect(status().isUnauthorized())
++                .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"))
++                .andExpect(jsonPath("$.codigo_error").value(ErroresSeguridadHandler.CODIGO_NO_AUTENTICADO))
++                .andExpect(content().string(not(containsString(motivo))));
++    }
+ }
+\ No newline at end of file
+diff --git a/src/test/java/com/example/trayecticoservidor/controller/InterpretacionViajeControllerTest.java b/src/test/java/com/example/trayecticoservidor/controller/InterpretacionViajeControllerTest.java
+new file mode 100644
+index 0000000..2bd2819
+--- /dev/null
++++ b/src/test/java/com/example/trayecticoservidor/controller/InterpretacionViajeControllerTest.java
+@@ -0,0 +1,72 @@
++package com.example.trayecticoservidor.controller;
++
++import com.example.trayecticoservidor.dto.InterpretacionViajeResponseDTO;
++import com.example.trayecticoservidor.dto.PuntoViajeDTO;
++import com.example.trayecticoservidor.service.InterpretacionViajeService;
++import org.junit.jupiter.api.Test;
++import org.springframework.beans.factory.annotation.Autowired;
++import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
++import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
++import org.springframework.test.context.bean.override.mockito.MockitoBean;
++import org.springframework.test.web.servlet.MockMvc;
++
++import static org.mockito.Mockito.*;
++import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
++import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
++
++@WebMvcTest(InterpretacionViajeController.class)
++@AutoConfigureMockMvc(addFilters = false)
++class InterpretacionViajeControllerTest {
++
++    @Autowired
++    private MockMvc mockMvc;
++
++    @MockitoBean
++    private InterpretacionViajeService interpretacionViajeService;
++
++    @Test
++    void interpretar_debeRetornarOrigenYDestinoCuandoElServicioLosIdentifica()
++            throws Exception {
++
++        String mensaje = "Quiero viajar de CENFOTEC a La Sabana";
++
++        InterpretacionViajeResponseDTO respuesta =
++                new InterpretacionViajeResponseDTO(
++                        new PuntoViajeDTO(
++                                "Universidad CENFOTEC",
++                                9.93,
++                                -84.08
++                        ),
++                        new PuntoViajeDTO(
++                                "Parque Metropolitano La Sabana",
++                                9.9355564,
++                                -84.1045042
++                        ),
++                        null
++                );
++
++        when(interpretacionViajeService.extraerOrigenDestino(mensaje))
++                .thenReturn(respuesta);
++
++        mockMvc.perform(post("/api/viajes/interpretar")
++                        .contentType("application/json")
++                        .content("""
++                                {
++                                  "mensaje": "Quiero viajar de CENFOTEC a La Sabana"
++                                }
++                                """))
++                .andExpect(status().isOk())
++                .andExpect(jsonPath("$.origen.nombre")
++                        .value("Universidad CENFOTEC"))
++                .andExpect(jsonPath("$.origen.lat").value(9.93))
++                .andExpect(jsonPath("$.origen.lon").value(-84.08))
++                .andExpect(jsonPath("$.destino.nombre")
++                        .value("Parque Metropolitano La Sabana"))
++                .andExpect(jsonPath("$.destino.lat").value(9.9355564))
++                .andExpect(jsonPath("$.destino.lon").value(-84.1045042))
++                .andExpect(jsonPath("$.pregunta_aclaracion").isEmpty());
++
++        verify(interpretacionViajeService, times(1))
++                .extraerOrigenDestino(mensaje);
++    }
++}
+\ No newline at end of file
+diff --git a/src/test/java/com/example/trayecticoservidor/service/GeocodificacionServiceTest.java b/src/test/java/com/example/trayecticoservidor/service/GeocodificacionServiceTest.java
+new file mode 100644
+index 0000000..62f2782
+--- /dev/null
++++ b/src/test/java/com/example/trayecticoservidor/service/GeocodificacionServiceTest.java
+@@ -0,0 +1,163 @@
++package com.example.trayecticoservidor.service;
++
++import com.example.trayecticoservidor.client.PhotonClient;
++import com.example.trayecticoservidor.dto.LugarGeocodificadoDTO;
++import com.fasterxml.jackson.databind.JsonNode;
++import com.fasterxml.jackson.databind.ObjectMapper;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++
++import java.util.List;
++
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.Mockito.*;
++
++class GeocodificacionServiceTest {
++
++    private PhotonClient photonClient;
++    private GeocodificacionService geocodificacionService;
++    private ObjectMapper objectMapper;
++
++    @BeforeEach
++    void setUp() {
++        photonClient = mock(PhotonClient.class);
++        objectMapper = new ObjectMapper();
++
++        geocodificacionService =
++                new GeocodificacionService(photonClient);
++    }
++
++    @Test
++    void buscarLugar_debeRetornarLugarCuandoPhotonEncuentraUnaCoincidencia()
++            throws Exception {
++
++        String respuestaPhoton = """
++                {
++                  "features": [
++                    {
++                      "type": "Feature",
++                      "properties": {
++                        "osm_key": "amenity",
++                        "name": "Universidad CENFOTEC",
++                        "district": "Catedral",
++                        "city": "San José",
++                        "state": "San José"
++                      },
++                      "geometry": {
++                        "type": "Point",
++                        "coordinates": [-84.08, 9.93]
++                      }
++                    }
++                  ]
++                }
++                """;
++
++        JsonNode respuesta = objectMapper.readTree(respuestaPhoton);
++
++        when(photonClient.buscar("Universidad CENFOTEC"))
++                .thenReturn(respuesta);
++
++        List<LugarGeocodificadoDTO> resultado =
++                geocodificacionService.buscarLugar("Universidad CENFOTEC");
++
++        assertEquals(1, resultado.size());
++
++        LugarGeocodificadoDTO lugar = resultado.get(0);
++
++        assertEquals("Universidad CENFOTEC", lugar.nombre());
++        assertEquals("Catedral, San José", lugar.detalle());
++        assertEquals(9.93, lugar.lat(), 0.000001);
++        assertEquals(-84.08, lugar.lon(), 0.000001);
++
++        verify(photonClient, times(1))
++                .buscar("Universidad CENFOTEC");
++    }
++
++    @Test
++    void buscarLugar_debeRetornarVariosLugaresCuandoPhotonEncuentraVariasCoincidencias()
++            throws Exception {
++
++        String respuestaPhoton = """
++            {
++              "features": [
++                {
++                  "type": "Feature",
++                  "properties": {
++                    "osm_key": "amenity",
++                    "name": "Universidad CENFOTEC",
++                    "district": "Catedral",
++                    "city": "San José",
++                    "state": "San José"
++                  },
++                  "geometry": {
++                    "type": "Point",
++                    "coordinates": [-84.08, 9.93]
++                  }
++                },
++                {
++                  "type": "Feature",
++                  "properties": {
++                    "osm_key": "amenity",
++                    "name": "Universidad CENFOTEC",
++                    "district": "San Francisco",
++                    "city": "Heredia",
++                    "state": "Heredia"
++                  },
++                  "geometry": {
++                    "type": "Point",
++                    "coordinates": [-84.12, 9.99]
++                  }
++                }
++              ]
++            }
++            """;
++
++        JsonNode respuesta = objectMapper.readTree(respuestaPhoton);
++
++        when(photonClient.buscar("Universidad CENFOTEC"))
++                .thenReturn(respuesta);
++
++        List<LugarGeocodificadoDTO> resultado =
++                geocodificacionService.buscarLugar("Universidad CENFOTEC");
++
++        assertEquals(2, resultado.size());
++
++        assertEquals("Universidad CENFOTEC", resultado.get(0).nombre());
++        assertEquals("Catedral, San José", resultado.get(0).detalle());
++        assertEquals(9.93, resultado.get(0).lat(), 0.000001);
++        assertEquals(-84.08, resultado.get(0).lon(), 0.000001);
++
++        assertEquals("Universidad CENFOTEC", resultado.get(1).nombre());
++        assertEquals("San Francisco, Heredia", resultado.get(1).detalle());
++        assertEquals(9.99, resultado.get(1).lat(), 0.000001);
++        assertEquals(-84.12, resultado.get(1).lon(), 0.000001);
++
++        verify(photonClient, times(1))
++                .buscar("Universidad CENFOTEC");
++    }
++
++    @Test
++    void buscarLugar_debeRetornarListaVaciaCuandoPhotonNoEncuentraCoincidencias()
++            throws Exception {
++
++        String respuestaPhoton = """
++            {
++              "features": []
++            }
++            """;
++
++        JsonNode respuesta = objectMapper.readTree(respuestaPhoton);
++
++        when(photonClient.buscar("Atlantis"))
++                .thenReturn(respuesta);
++
++        List<LugarGeocodificadoDTO> resultado =
++                geocodificacionService.buscarLugar("Atlantis");
++
++        assertNotNull(resultado);
++        assertTrue(resultado.isEmpty());
++
++        verify(photonClient, times(1))
++                .buscar("Atlantis");
++    }
++}
+\ No newline at end of file
+diff --git a/src/test/java/com/example/trayecticoservidor/service/InterpretacionViajeServiceTest.java b/src/test/java/com/example/trayecticoservidor/service/InterpretacionViajeServiceTest.java
+new file mode 100644
+index 0000000..e6713f1
+--- /dev/null
++++ b/src/test/java/com/example/trayecticoservidor/service/InterpretacionViajeServiceTest.java
+@@ -0,0 +1,235 @@
++package com.example.trayecticoservidor.service;
++
++import com.example.trayecticoservidor.dto.InterpretacionViajeResponseDTO;
++import com.example.trayecticoservidor.dto.LugarGeocodificadoDTO;
++import com.example.trayecticoservidor.tool.GeocodificacionTool;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++import org.springframework.ai.chat.messages.AssistantMessage;
++import org.springframework.ai.chat.model.ChatResponse;
++import org.springframework.ai.chat.model.Generation;
++import org.springframework.ai.chat.prompt.Prompt;
++import org.springframework.ai.openai.OpenAiChatModel;
++import org.springframework.ai.openai.OpenAiChatOptions;
++
++import java.util.List;
++
++import static org.junit.jupiter.api.Assertions.*;
++import static org.mockito.ArgumentMatchers.any;
++import static org.mockito.Mockito.*;
++
++class InterpretacionViajeServiceTest {
++
++    private OpenAiChatModel openAiChatModel;
++    private GeocodificacionService geocodificacionService;
++    private InterpretacionViajeService interpretacionViajeService;
++
++    @BeforeEach
++    void setUp() {
++        openAiChatModel = mock(OpenAiChatModel.class);
++
++        when(openAiChatModel.getOptions())
++                .thenReturn(OpenAiChatOptions.builder().build());
++
++        geocodificacionService = mock(GeocodificacionService.class);
++
++        GeocodificacionTool geocodificacionTool =
++                new GeocodificacionTool(geocodificacionService);
++
++        interpretacionViajeService = new InterpretacionViajeService(
++                openAiChatModel,
++                geocodificacionTool,
++                geocodificacionService
++        );
++    }
++
++    @Test
++    void extraerOrigenDestino_debeIdentificarAmbosLugares()
++            throws Exception {
++
++        String mensaje =
++                "Quiero viajar de CENFOTEC San Francisco de Heredia "
++                        + "al Parque Metropolitano La Sabana";
++
++        String respuestaIA = """
++                {
++                  "origen": "Universidad CENFOTEC San Francisco de Heredia",
++                  "destino": "Parque Metropolitano La Sabana",
++                  "preguntaAclaracion": null
++                }
++                """;
++
++        ChatResponse respuestaModelo = new ChatResponse(
++                List.of(
++                        new Generation(
++                                new AssistantMessage(respuestaIA)
++                        )
++                )
++        );
++
++        when(openAiChatModel.call(any(Prompt.class)))
++                .thenReturn(respuestaModelo);
++
++        LugarGeocodificadoDTO origen = new LugarGeocodificadoDTO(
++                "Universidad CENFOTEC",
++                "San Francisco, Heredia",
++                9.99,
++                -84.12
++        );
++
++        LugarGeocodificadoDTO destino = new LugarGeocodificadoDTO(
++                "Parque Metropolitano La Sabana",
++                "Mata Redonda, San José",
++                9.9355564,
++                -84.1045042
++        );
++
++        when(geocodificacionService.buscarLugar(
++                "Universidad CENFOTEC San Francisco de Heredia"
++        )).thenReturn(List.of(origen));
++
++        when(geocodificacionService.buscarLugar(
++                "Parque Metropolitano La Sabana"
++        )).thenReturn(List.of(destino));
++
++        InterpretacionViajeResponseDTO resultado =
++                interpretacionViajeService.extraerOrigenDestino(mensaje);
++
++        assertNotNull(resultado);
++
++        assertNotNull(resultado.origen());
++        assertEquals("Universidad CENFOTEC",
++                resultado.origen().nombre());
++        assertEquals(9.99, resultado.origen().lat(), 0.000001);
++        assertEquals(-84.12, resultado.origen().lon(), 0.000001);
++
++        assertNotNull(resultado.destino());
++        assertEquals("Parque Metropolitano La Sabana",
++                resultado.destino().nombre());
++        assertEquals(9.9355564, resultado.destino().lat(), 0.000001);
++        assertEquals(-84.1045042, resultado.destino().lon(), 0.000001);
++
++        assertNull(resultado.preguntaAclaracion());
++
++        verify(openAiChatModel, times(1))
++                .call(any(Prompt.class));
++
++        verify(geocodificacionService, times(1))
++                .buscarLugar(
++                        "Universidad CENFOTEC San Francisco de Heredia"
++                );
++
++        verify(geocodificacionService, times(1))
++                .buscarLugar("Parque Metropolitano La Sabana");
++    }
++
++    @Test
++    void extraerOrigenDestino_debeSolicitarAclaracionCuandoFaltaElOrigen()
++            throws Exception {
++
++        String mensaje = "Quiero viajar al Parque Metropolitano La Sabana";
++
++        String respuestaIA = """
++            {
++              "origen": null,
++              "destino": "Parque Metropolitano La Sabana",
++              "preguntaAclaracion": null
++            }
++            """;
++
++        ChatResponse respuestaModelo = new ChatResponse(
++                List.of(
++                        new Generation(
++                                new AssistantMessage(respuestaIA)
++                        )
++                )
++        );
++
++        when(openAiChatModel.call(any(Prompt.class)))
++                .thenReturn(respuestaModelo);
++
++        LugarGeocodificadoDTO destino = new LugarGeocodificadoDTO(
++                "Parque Metropolitano La Sabana",
++                "Mata Redonda, San José",
++                9.9355564,
++                -84.1045042
++        );
++
++        when(geocodificacionService.buscarLugar(
++                "Parque Metropolitano La Sabana"
++        )).thenReturn(List.of(destino));
++
++        InterpretacionViajeResponseDTO resultado =
++                interpretacionViajeService.extraerOrigenDestino(mensaje);
++
++        assertNotNull(resultado);
++
++        assertNull(resultado.origen());
++
++        assertNotNull(resultado.destino());
++        assertEquals("Parque Metropolitano La Sabana",
++                resultado.destino().nombre());
++
++        assertNotNull(resultado.preguntaAclaracion());
++
++        verify(openAiChatModel, times(1)).call(any(Prompt.class));
++
++        verify(geocodificacionService, times(1))
++                .buscarLugar("Parque Metropolitano La Sabana");
++    }
++
++    @Test
++    void extraerOrigenDestino_debeSolicitarAclaracionCuandoFaltaElDestino()
++            throws Exception {
++
++        String mensaje = "Quiero salir desde CENFOTEC San Francisco de Heredia";
++
++        String respuestaIA = """
++            {
++              "origen": "Universidad CENFOTEC San Francisco de Heredia",
++              "destino": null,
++              "preguntaAclaracion": null
++            }
++            """;
++
++        ChatResponse respuestaModelo = new ChatResponse(
++                List.of(
++                        new Generation(
++                                new AssistantMessage(respuestaIA)
++                        )
++                )
++        );
++
++        when(openAiChatModel.call(any(Prompt.class)))
++                .thenReturn(respuestaModelo);
++
++        LugarGeocodificadoDTO origen = new LugarGeocodificadoDTO(
++                "Universidad CENFOTEC",
++                "San Francisco, Heredia",
++                9.99,
++                -84.12
++        );
++
++        when(geocodificacionService.buscarLugar(
++                "Universidad CENFOTEC San Francisco de Heredia"
++        )).thenReturn(List.of(origen));
++
++        InterpretacionViajeResponseDTO resultado =
++                interpretacionViajeService.extraerOrigenDestino(mensaje);
++
++        assertNotNull(resultado);
++
++        assertNotNull(resultado.origen());
++        assertEquals("Universidad CENFOTEC",
++                resultado.origen().nombre());
++
++        assertNull(resultado.destino());
++
++        assertNotNull(resultado.preguntaAclaracion());
++
++        verify(openAiChatModel, times(1)).call(any(Prompt.class));
++
++        verify(geocodificacionService, times(1))
++                .buscarLugar("Universidad CENFOTEC San Francisco de Heredia");
++    }
++}
+\ No newline at end of file

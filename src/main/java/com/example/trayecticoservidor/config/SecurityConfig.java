@@ -13,6 +13,8 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+import org.springframework.security.oauth2.server.resource.web.authentication.BearerTokenAuthenticationFilter;
+import java.time.Clock;
 
 import java.util.List;
 
@@ -28,6 +30,11 @@ public class SecurityConfig {
     @Value("${app.cors.allowed-origins}")
     private List<String> allowedOrigins;
 
+    @Bean
+    public Clock clock() {
+        return Clock.systemUTC();
+    }
+
     /**
      * Configura la cadena de filtros de seguridad HTTP, deshabilitando CSRF,
      * estableciendo sesiones sin estado, restringiendo el acceso a los endpoints
@@ -42,7 +49,8 @@ public class SecurityConfig {
      */
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, RolJwtConverter rolJwtConverter,
-                                                   ErroresSeguridadHandler erroresSeguridad) throws Exception {
+                                                   ErroresSeguridadHandler erroresSeguridad, Clock clock) throws Exception {
+        InactividadSesionFilter inactividadSesionFilter = new InactividadSesionFilter(clock);
         http
                 // Aplica la configuración definida en el bean CorsConfigurationSource
                 .cors(Customizer.withDefaults())
@@ -51,8 +59,9 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers("/api/admin/**").hasRole(RolJwtConverter.ROL_ADMIN)
-                        .requestMatchers(HttpMethod.GET, "/api/rutas/**", "/health").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/rutas/**", "/api/avisos/**", "/api/viajes/**", "/health").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/rutas/buscar").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/viajes/interpretar").permitAll()
                         .anyRequest().authenticated()
                 )
                 // Peticiones sin token (401) o sin el rol requerido (403)
@@ -63,7 +72,10 @@ public class SecurityConfig {
                 .oauth2ResourceServer(oauth2 -> oauth2
                         .jwt(jwt -> jwt.jwtAuthenticationConverter(rolJwtConverter))
                         .authenticationEntryPoint(erroresSeguridad)
-                        .accessDeniedHandler(erroresSeguridad));
+                        .accessDeniedHandler(erroresSeguridad))
+                // Verifica inactividad de 15 min justo después de validar el JWT de Google
+                .addFilterAfter(inactividadSesionFilter, BearerTokenAuthenticationFilter.class);
+
         return http.build();
     }
 
