@@ -2,6 +2,8 @@ package com.example.trayecticoservidor.controller;
 
 import com.example.trayecticoservidor.config.RolJwtConverter;
 import com.example.trayecticoservidor.dto.UsuarioActualDTO;
+import com.example.trayecticoservidor.model.Usuario;
+import com.example.trayecticoservidor.service.UsuarioService;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -17,6 +19,12 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/usuarios")
 public class UsuarioController {
 
+    private final UsuarioService usuarioService;
+
+    public UsuarioController(UsuarioService usuarioService){
+        this.usuarioService = usuarioService;
+    }
+
     /**
      * Devuelve el correo y el rol del usuario que hace la petición.
      *
@@ -26,12 +34,13 @@ public class UsuarioController {
      */
     @GetMapping("/yo")
     public UsuarioActualDTO obtenerUsuarioActual(@AuthenticationPrincipal Jwt jwt, Authentication autenticacion) {
+        Usuario usuario = usuarioService.obtenerORegistrarDesdeJwt(jwt);
         String rol = autenticacion.getAuthorities().stream()
                 .map(GrantedAuthority::getAuthority)
                 .filter(autoridad -> autoridad.startsWith("ROLE_"))
                 .map(autoridad -> autoridad.substring("ROLE_".length()))
                 .findFirst()
                 .orElse(RolJwtConverter.ROL_USUARIO);
-        return new UsuarioActualDTO(jwt.getClaimAsString("email"), rol);
+        return new UsuarioActualDTO(usuario.getCorreo(), rol);
     }
 }
