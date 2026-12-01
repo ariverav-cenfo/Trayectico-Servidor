@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -83,7 +84,10 @@ class EquivalenciaRamalDAOTest extends AbstractIntegrationTest {
                 Boolean.class, ID_RAMAL_PRUEBA));
     }
 
-    /** Recargar actualiza los datos de ARESEP, pero conserva el pago electrónico llenado a mano. */
+    /**
+     * Recargar actualiza los datos de ARESEP, pero conserva el pago electrónico, que se carga
+     * aparte desde {@code data/medios-pago-ramales.csv} (SCRUM-118).
+     */
     @Test
     void recargarConservaElPagoElectronicoIngresadoManualmente() {
         dao.insertarOActualizarTodas(List.of(equivalencia(ID_RAMAL_PRUEBA, 0.90)));
@@ -189,6 +193,81 @@ class EquivalenciaRamalDAOTest extends AbstractIntegrationTest {
     @Test
     void unaRutaQueNoExisteNoTraeTarifas() {
         assertTrue(dao.buscarTarifasPorCodigoRuta("TEST-NO-EXISTE").isEmpty());
+    }
+
+    /**
+     * De una ruta solo aparece el pago electrónico de los ramales que lo tienen registrado
+     * (SCRUM-118): A acepta pago electrónico, B solo efectivo y C queda sin verificar (NULL).
+     */
+    @Test
+    void elPagoElectronicoDeUnaRutaSoloTraeLosRamalesConElDatoRegistrado() {
+        jdbc.update("INSERT INTO ramales (ruta_id, codigo_ctp, id_ctp, descripcion) VALUES (?, ?, ?, ?)",
+                idRutaPrueba(), "TEST-9001-B", 900002, "Ramal solo efectivo");
+        jdbc.update("INSERT INTO ramales (ruta_id, codigo_ctp, id_ctp, descripcion) VALUES (?, ?, ?, ?)",
+                idRutaPrueba(), "TEST-9001-C", 900003, "Ramal sin verificar");
+        dao.insertarOActualizarTodas(List.of(
+                equivalencia(ID_RAMAL_PRUEBA, 1.0), equivalencia(900002, 1.0), equivalencia(900003, 1.0)));
+        jdbc.update("UPDATE equivalencias_ramales SET acepta_pago_electronico = TRUE WHERE id_ramal_ctp = ?",
+                ID_RAMAL_PRUEBA);
+        jdbc.update("UPDATE equivalencias_ramales SET acepta_pago_electronico = FALSE WHERE id_ramal_ctp = ?",
+                900002);
+
+        Map<String, Boolean> pagos = dao.buscarPagoElectronicoPorCodigoRuta(CODIGO_RUTA_PRUEBA);
+
+        assertEquals(2, pagos.size());
+        assertEquals(Boolean.TRUE, pagos.get("TEST-9001-A"));
+        assertEquals(Boolean.FALSE, pagos.get("TEST-9001-B"));
+        assertFalse(pagos.containsKey("TEST-9001-C"));
+    }
+
+    /** Una ruta que no existe no trae medios de pago: el mapa queda vacío (SCRUM-118). */
+    @Test
+    void unaRutaQueNoExisteNoTraeMediosDePago() {
+        assertTrue(dao.buscarPagoElectronicoPorCodigoRuta("TEST-NO-EXISTE").isEmpty());
+    }
+
+    /**
+     * La carga del CSV guarda {@code true}, {@code false} y {@code null} en los ramales con
+     * equivalencia, e ignora los que no la tienen (SCRUM-118). B se crea sin equivalencia y
+     * 900099 ni siquiera existe en {@code ramales}, así que solo cuentan A y C.
+     */
+    @Test
+    void actualizarElPagoElectronicoSoloCambiaLosRamalesConEquivalencia() {
+        jdbc.update("INSERT INTO ramales (ruta_id, codigo_ctp, id_ctp, descripcion) VALUES (?, ?, ?, ?)",
+                idRutaPrueba(), "TEST-9001-B", 900002, "Ramal sin equivalencia");
+        jdbc.update("INSERT INTO ramales (ruta_id, codigo_ctp, id_ctp, descripcion) VALUES (?, ?, ?, ?)",
+                idRutaPrueba(), "TEST-9001-C", 900003, "Ramal solo efectivo");
+        dao.insertarOActualizarTodas(List.of(equivalencia(ID_RAMAL_PRUEBA, 1.0), equivalencia(900003, 1.0)));
+        Map<Integer, Boolean> pagos = new HashMap<>();
+        pagos.put(ID_RAMAL_PRUEBA, true);
+        pagos.put(900002, true);
+        pagos.put(900003, false);
+        pagos.put(ID_RAMAL_INEXISTENTE, true);
+
+        int actualizadas = dao.actualizarPagoElectronico(pagos);
+
+        assertEquals(2, actualizadas);
+        assertEquals(Map.of("TEST-9001-A", true, "TEST-9001-C", false),
+                dao.buscarPagoElectronicoPorCodigoRuta(CODIGO_RUTA_PRUEBA));
+    }
+
+    /**
+     * Una fila vacía en el CSV ({@code null}) borra un dato que ya estaba, para que la base
+     * siempre quede igual que el archivo (SCRUM-118).
+     */
+    @Test
+    void actualizarConNullDejaElRamalSinDato() {
+        dao.insertarOActualizarTodas(List.of(equivalencia(ID_RAMAL_PRUEBA, 1.0)));
+        dao.actualizarPagoElectronico(Map.of(ID_RAMAL_PRUEBA, true));
+        Map<Integer, Boolean> sinDato = new HashMap<>();
+        sinDato.put(ID_RAMAL_PRUEBA, null);
+
+        int actualizadas = dao.actualizarPagoElectronico(sinDato);
+
+        assertEquals(1, actualizadas);
+        assertNull(jdbc.queryForObject(
+                "SELECT acepta_pago_electronico FROM equivalencias_ramales WHERE id_ramal_ctp = ?",
+                Boolean.class, ID_RAMAL_PRUEBA));
     }
 
     /**

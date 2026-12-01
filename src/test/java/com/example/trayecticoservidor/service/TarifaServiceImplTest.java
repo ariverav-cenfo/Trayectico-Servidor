@@ -14,7 +14,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * Pruebas unitarias de {@link TarifaServiceImpl} (SCRUM-116), con el DAO simulado.
+ * Pruebas unitarias de {@link TarifaServiceImpl} (SCRUM-116 y SCRUM-118), con el DAO simulado.
  * No usan base de datos.
  */
 class TarifaServiceImplTest {
@@ -42,5 +42,17 @@ class TarifaServiceImplTest {
         when(equivalenciaRamalDAO.buscarTarifasPorCodigoRuta("0007")).thenReturn(Map.of());
 
         assertTrue(servicio.obtenerTarifasDeRuta("0007").isEmpty());
+    }
+
+    /** El medio de pago de cada ramal se entrega tal como lo devuelve el DAO (SCRUM-118). */
+    @Test
+    void devuelveElPagoElectronicoDeCadaRamal() {
+        when(equivalenciaRamalDAO.buscarPagoElectronicoPorCodigoRuta("0002")).thenReturn(Map.of(
+                "0002-A", true,
+                "0002-B", false));
+
+        Map<String, Boolean> pagos = servicio.obtenerPagoElectronicoDeRuta("0002");
+
+        assertEquals(Map.of("0002-A", true, "0002-B", false), pagos);
     }
 }

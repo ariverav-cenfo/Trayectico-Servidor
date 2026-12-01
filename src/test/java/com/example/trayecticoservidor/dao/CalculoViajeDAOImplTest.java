@@ -64,6 +64,9 @@ class CalculoViajeDAOImplTest {
         when(resultSet.getString("parada_destino_nombre")).thenReturn("Parada Destino");
         when(resultSet.getBigDecimal("parada_destino_lat")).thenReturn(destinoLat);
         when(resultSet.getBigDecimal("parada_destino_lon")).thenReturn(destinoLon);
+        when(resultSet.getBigDecimal("tarifa")).thenReturn(new BigDecimal("355.00"));
+        when(resultSet.getInt("fracciones")).thenReturn(1);
+        when(resultSet.getObject("acepta_pago_electronico", Boolean.class)).thenReturn(true);
 
         when(jdbcTemplate.query(anyString(), any(PreparedStatementSetter.class), any(RowMapper.class)))
                 .thenAnswer(invocation -> {
@@ -104,8 +107,9 @@ class CalculoViajeDAOImplTest {
         assertEquals("Parada Destino", tramo.paradaDescensoNombre());
         assertEquals(destinoLat, tramo.paradaDescensoLat());
         assertEquals(destinoLon, tramo.paradaDescensoLon());
-        assertNull(tramo.tarifa());
-        assertNull(tramo.aceptaPagoElectronico());
+        assertEquals(new BigDecimal("355.00"), tramo.tarifa());
+        assertEquals(Boolean.TRUE, tramo.tarifaExacta());
+        assertEquals(Boolean.TRUE, tramo.aceptaPagoElectronico());
     }
 
     @Test

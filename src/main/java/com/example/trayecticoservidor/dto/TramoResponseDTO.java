@@ -17,7 +17,8 @@ import java.math.BigDecimal;
  * @param @codigoRecorrido
  * @param @paradaAbordaje
  * @param @paradaDescenso
- * @param @tarifa
+ * @param @tarifa Tarifa regular del ramal en colones; null si ARESEP no tiene tarifa para el ramal
+ * @param @tarifaExacta true si el ramal tiene un solo fraccionamiento; si es false, la tarifa es la del viaje completo (la más alta)
  * @param @aceptaPagoElectronico
  */
 public sealed interface TramoResponseDTO
@@ -45,6 +46,7 @@ public sealed interface TramoResponseDTO
             @JsonProperty("parada_abordaje") ParaResponseDTO paradaAbordaje,
             @JsonProperty("parada_descenso") ParaResponseDTO paradaDescenso,
             @JsonProperty("tarifa") BigDecimal tarifa,
+            @JsonProperty("tarifa_exacta") Boolean tarifaExacta,
             @JsonProperty("acepta_pago_electronico") Boolean aceptaPagoElectronico
     ) implements TramoResponseDTO {}
 
@@ -58,13 +60,13 @@ public sealed interface TramoResponseDTO
             String codigoRamal, String nombreRamal,
             String codigoRecorrido, ParaResponseDTO paradaAbordaje,
             ParaResponseDTO paradaDescenso, BigDecimal tarifa,
-            Boolean aceptaPagoElectronico
+            Boolean tarifaExacta, Boolean aceptaPagoElectronico
     ) {
         return new Bus(
                 "bus", distanciaMetros, geometria,
                 codigoRuta, nombreRuta, codigoRamal, nombreRamal,
                 codigoRecorrido, paradaAbordaje, paradaDescenso,
-                tarifa, aceptaPagoElectronico
+                tarifa, tarifaExacta, aceptaPagoElectronico
         );
     }
 }
