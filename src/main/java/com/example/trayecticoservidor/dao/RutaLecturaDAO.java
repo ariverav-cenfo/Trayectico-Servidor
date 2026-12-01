@@ -112,7 +112,7 @@ public class RutaLecturaDAO {
 
             List<RamalResumenDTO> ramales = ramalesMap.values().stream()
                     // La tarifa la agrega CatalogoRutasServiceImpl; este DAO solo lee el catálogo del CTP.
-                    .map(b -> new RamalResumenDTO(b.codigo, b.nombre, null, b.desplazamientos))
+                    .map(b -> new RamalResumenDTO(b.codigo, b.nombre, null, null, b.desplazamientos))
                     .toList();
 
             return new RutaDetalleDTO(codigo, routeName, ramales);
