@@ -4,6 +4,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import lombok.*;
 
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
@@ -30,16 +31,16 @@ public class HistorialViaje {
     private String destination;
 
     @Column(name = "origen_lat")
-    private Double origenLat;
+    private BigDecimal origenLat;
 
     @Column(name = "origen_lon")
-    private Double origenLon;
+    private BigDecimal origenLon;
 
     @Column(name = "destino_lat")
-    private Double destinoLat;
+    private BigDecimal destinoLat;
 
     @Column(name = "destino_lon")
-    private Double destinoLon;
+    private BigDecimal destinoLon;
 
     @Column(nullable = false, length = 32)
     private String option;
@@ -57,10 +58,10 @@ public class HistorialViaje {
             Usuario usuario,
             String origin,
             String destination,
-            Double origenLat,
-            Double origenLon,
-            Double destinoLat,
-            Double destinoLon,
+            BigDecimal origenLat,
+            BigDecimal origenLon,
+            BigDecimal destinoLat,
+            BigDecimal destinoLon,
             String option,
             String summary,
             String price) {
@@ -85,10 +86,10 @@ public class HistorialViaje {
     public Usuario getUsuario() { return usuario; }
     public String getOrigin() { return origin; }
     public String getDestination() { return destination; }
-    public Double getOrigenLat() { return origenLat; }
-    public Double getOrigenLon() { return origenLon; }
-    public Double getDestinoLat() { return destinoLat; }
-    public Double getDestinoLon() { return destinoLon; }
+    public BigDecimal getOrigenLat() { return origenLat; }
+    public BigDecimal getOrigenLon() { return origenLon; }
+    public BigDecimal getDestinoLat() { return destinoLat; }
+    public BigDecimal getDestinoLon() { return destinoLon; }
     public String getOption() { return option; }
     public void setOption(String option) { this.option = option; }
     public String getSummary() { return summary; }
