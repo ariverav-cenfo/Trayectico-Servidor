@@ -192,28 +192,22 @@ public class InterpretacionViajeService {
     public String generarAclaracion(OrigenDestinoExtraidoDTO resultado) {
 
         if (resultado == null) {
-            return "No fue posible interpretar su solicitud. "
-                    + "¿Podría indicar el origen y el destino?";
+            return "Indique desde dónde desea salir y hacia dónde desea ir.";
+        }
+
+        boolean faltaOrigen = resultado.origen() == null
+                || resultado.origen().isBlank();
+
+        boolean faltaDestino = resultado.destino() == null
+                || resultado.destino().isBlank();
+
+        if (faltaOrigen || faltaDestino) {
+            return "Indique desde dónde desea salir y hacia dónde desea ir.";
         }
 
         if (resultado.preguntaAclaracion() != null
                 && !resultado.preguntaAclaracion().isBlank()) {
             return resultado.preguntaAclaracion();
-        }
-
-        boolean faltaOrigen = resultado.origen() == null;
-        boolean faltaDestino = resultado.destino() == null;
-
-        if (faltaOrigen && faltaDestino) {
-            return "¿Cuál es el origen y el destino de su viaje?";
-        }
-
-        if (faltaOrigen) {
-            return "¿Desde qué lugar desea iniciar el viaje?";
-        }
-
-        if (faltaDestino) {
-            return "¿Cuál es el destino de su viaje?";
         }
 
         return null;
