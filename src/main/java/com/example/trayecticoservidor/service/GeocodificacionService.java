@@ -3,6 +3,7 @@ package com.example.trayecticoservidor.service;
 import com.example.trayecticoservidor.client.PhotonClient;
 import com.example.trayecticoservidor.dto.LugarGeocodificadoDTO;
 import com.example.trayecticoservidor.exception.GeocodificacionException;
+import com.example.trayecticoservidor.util.LugaresFrecuentes;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.stereotype.Service;
 
@@ -55,6 +56,12 @@ public class GeocodificacionService {
             throw new IllegalArgumentException(
                     "El nombre del lugar debe tener al menos tres caracteres"
             );
+        }
+
+        // Los lugares frecuentes se resuelven al instante; Photon solo se consulta si no hay ninguno.
+        List<LugarGeocodificadoDTO> frecuentes = LugaresFrecuentes.buscar(consulta);
+        if (!frecuentes.isEmpty()) {
+            return List.copyOf(filtrarPorUbicacion(frecuentes, extraerUbicacion(consultaOriginal)));
         }
 
         JsonNode respuesta;

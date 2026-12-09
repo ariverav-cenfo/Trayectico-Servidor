@@ -178,4 +178,39 @@ class GeocodificacionServiceTest {
 
         verify(photonClient, times(1)).buscar("CENFOTEC");
     }
+
+    @Test
+    void buscarLugar_debeUsarLugarFrecuenteSinConsultarPhoton() {
+        List<LugarGeocodificadoDTO> resultado =
+                geocodificacionService.buscarLugar("Hospital San Juan de Dios");
+
+        assertEquals(1, resultado.size());
+        assertEquals("Hospital San Juan de Dios", resultado.get(0).nombre());
+        assertEquals(9.93223, resultado.get(0).lat(), 0.000001);
+        assertEquals(-84.085341, resultado.get(0).lon(), 0.000001);
+
+        verifyNoInteractions(photonClient);
+    }
+
+    @Test
+    void buscarLugar_debeIgnorarTildesMayusculasYArticulosEnLugaresFrecuentes() {
+        List<LugarGeocodificadoDTO> resultado =
+                geocodificacionService.buscarLugar("la SABANA");
+
+        assertEquals(1, resultado.size());
+        assertEquals("Parque Metropolitano La Sabana", resultado.get(0).nombre());
+
+        verifyNoInteractions(photonClient);
+    }
+
+    @Test
+    void buscarLugar_debeDevolverVariosLugaresFrecuentesCuandoElNombreEsAmbiguo() {
+        List<LugarGeocodificadoDTO> resultado =
+                geocodificacionService.buscarLugar("Hospital");
+
+        assertTrue(resultado.size() > 1);
+        assertTrue(resultado.stream().allMatch(lugar -> lugar.nombre().startsWith("Hospital")));
+
+        verifyNoInteractions(photonClient);
+    }
 }
